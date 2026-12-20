@@ -82,6 +82,13 @@ const api = axios.create({
 // ─── Request Interceptor — SYNCHRONOUS token read (no async, no race condition) ─
 api.interceptors.request.use(
   (config) => {
+    // Keep browser traffic on the Vercel origin so its /api rewrite can proxy
+    // requests with the user's auth token. The native app still talks to the
+    // backend directly.
+    if (typeof window !== 'undefined' && !(window as any).Capacitor) {
+      config.baseURL = '/api';
+    }
+
     const token = tokenStorage.getToken();
     if (token && token !== 'undefined' && token !== 'null') {
       if (config.headers && typeof config.headers.set === 'function') {
