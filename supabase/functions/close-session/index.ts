@@ -1,60 +1,72 @@
-import { serve } from 'https://deno.land/std@0.192.0/http/server.ts';
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { verifyICMSJWT, corsHeaders } from '../_shared/auth.ts';
+import { serve } from "https://deno.land/std@0.192.0/http/server.ts";
+import {
+  ADMIN_ROLES,
+  HttpError,
+  STAFF_ROLES,
+  UUID_RE,
+  getServiceClient,
+  handleCorsPreflight,
+  jsonResponse,
+  verifyICMSJWT,
+} from "../_shared/auth.ts";
 
 serve(async (req) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
+  const preflight = handleCorsPreflight(req);
+  if (preflight) return preflight;
+
+  if (req.method !== "POST") {
+    return jsonResponse({ error: "Method not allowed" }, 405, req);
   }
 
   try {
     const user = await verifyICMSJWT(req);
-    
-    if (user.role !== 'admin' && user.role !== 'faculty') {
-      return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-        status: 403,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+    if (!STAFF_ROLES.has(user.role)) {
+      throw new HttpError("Unauthorized", 403);
     }
 
     const { session_id } = await req.json();
-
-    const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-    const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-    const supabase = createClient(supabaseUrl, supabaseServiceKey);
-
-    // Verify ownership or just role
-    const { data: session, error: getError } = await supabase
-      .from('attendance_sessions')
-      .select('faculty_id')
-      .eq('id', session_id)
-      .single();
-
-    if (getError || !session) {
-      throw new Error('Session not found');
+    if (typeof session_id !== "string" || !UUID_RE.test(session_id)) {
+      throw new HttpError("Valid session_id is required", 400);
     }
 
-    if (user.role !== 'admin' && session.faculty_id !== user.id) {
-      throw new Error('Unauthorized to close this session');
+    const supabase = getServiceClient();
+
+    const { data: session, error: getError } = await supabase
+      .from("attendance_sessions")
+      .select("faculty_id")
+      .eq("id", session_id)
+      .maybeSingle();
+
+    if (getError) {
+      console.error("[close-session] Lookup error:", getError.message);
+      throw new HttpError("Failed to look up session", 500);
+    }
+    if (!session) {
+      throw new HttpError("Session not found", 404);
+    }
+
+    if (!ADMIN_ROLES.has(user.role) && session.faculty_id !== user.id) {
+      throw new HttpError("Unauthorized to close this session", 403);
     }
 
     const { data, error } = await supabase
-      .from('attendance_sessions')
+      .from("attendance_sessions")
       .update({ is_active: false })
-      .eq('id', session_id)
+      .eq("id", session_id)
       .select()
       .single();
 
-    if (error) throw error;
+    if (error) {
+      console.error("[close-session] Update error:", error.message);
+      throw new HttpError("Failed to close session", 500);
+    }
 
-    return new Response(JSON.stringify(data), {
-      status: 200,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
-  } catch (error: any) {
-    return new Response(JSON.stringify({ error: error.message }), {
-      status: 400,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+    return jsonResponse(data, 200, req);
+  } catch (error: unknown) {
+    if (error instanceof HttpError) {
+      return jsonResponse({ error: error.message }, error.status, req);
+    }
+    console.error("[close-session] Unexpected error:", error);
+    return jsonResponse({ error: "Internal server error" }, 500, req);
   }
 });

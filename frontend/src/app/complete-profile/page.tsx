@@ -32,7 +32,6 @@ function CompleteProfileContent() {
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [pwdStep, setPwdStep] = useState<'request' | 'verify' | 'password'>('request');
-  const [demoOtp, setDemoOtp] = useState<string | null>(null);
 
   const profileForm = useForm<ProfileForm>({
     defaultValues: {
@@ -68,12 +67,9 @@ function CompleteProfileContent() {
     e.preventDefault();
     setIsSubmitting(true);
     try {
-      const res = await requestChangePasswordOtp();
-      toast.success('OTP sent to your mobile number!');
+      await requestChangePasswordOtp();
+      toast.success('Verification OTP sent to your registered email address!');
       setPwdStep('verify');
-      if (res.data?.demo_otp) {
-        setDemoOtp(res.data.demo_otp);
-      }
     } catch (err: any) {
       toast.error(err.response?.data?.detail || 'Failed to send OTP');
     } finally {
@@ -83,9 +79,9 @@ function CompleteProfileContent() {
 
   const handleVerifyOTP = async (e: React.MouseEvent) => {
     e.preventDefault();
-    const otp = passwordForm.getValues('otp');
-    if (!otp) {
-      toast.error('Please enter the OTP');
+    const otp = (passwordForm.getValues('otp') || '').trim();
+    if (!/^\d{6}$/.test(otp)) {
+      toast.error('Please enter the 6-digit OTP');
       return;
     }
     
@@ -224,18 +220,31 @@ function CompleteProfileContent() {
                   </motion.div>
                 )}
 
+                {pwdStep === 'request' && (
+                  <p className="text-sm text-dark-500 dark:text-dark-400">
+                    Click below to receive a 6-digit verification OTP at your registered email address.
+                  </p>
+                )}
+
                 {pwdStep === 'verify' && (
                   <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }}>
-                    <label className="block text-sm font-medium text-dark-700 dark:text-dark-300 mb-1.5 mt-4">Enter OTP</label>
+                    <label className="block text-sm font-medium text-dark-700 dark:text-dark-300 mb-1.5 mt-2">
+                      Enter Email OTP
+                    </label>
+                    <p className="text-xs text-dark-400 mb-2">
+                      Check your registered email inbox for the 6-digit verification code.
+                    </p>
                     <input
-                      {...passwordForm.register('otp', { required: 'OTP is required' })}
+                      {...passwordForm.register('otp', {
+                        required: 'OTP is required',
+                        pattern: { value: /^\d{6}$/, message: 'Must be 6 digits' },
+                      })}
                       type="text"
+                      maxLength={6}
+                      inputMode="numeric"
                       placeholder="Enter 6-digit OTP"
                       className="input-field"
                     />
-                    {demoOtp && (
-                      <p className="text-xs text-blue-500 mt-1">Demo OTP: {demoOtp}</p>
-                    )}
                     {passwordForm.formState.errors.otp && (
                       <p className="text-xs text-red-500 mt-1">{passwordForm.formState.errors.otp.message}</p>
                     )}

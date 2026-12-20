@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import AchievementsTab from './AchievementsTab';
 import ChangePasswordModal from '@/components/ChangePasswordModal';
+import { sanitizeUrl } from '@/lib/sanitize';
 
 export default function ProfilePage() {
   const { user, refreshUser } = useAuth();
@@ -66,9 +67,16 @@ export default function ProfilePage() {
 
   const handleSaveProfileAssets = (e: React.FormEvent) => {
     e.preventDefault();
-    // Simulate save for visual edits
+    const safeAv = avatarUrl.trim() ? sanitizeUrl(avatarUrl, { allowDataImage: true }) : '';
+    const safeBn = bannerUrl.trim() ? sanitizeUrl(bannerUrl, { allowDataImage: true }) : '';
+    if ((avatarUrl.trim() && !safeAv) || (bannerUrl.trim() && !safeBn)) {
+      toast.error('Please enter valid http:// or https:// image URLs');
+      return;
+    }
+    setAvatarUrl(safeAv || '');
+    setBannerUrl(safeBn || '');
     setShowEditModal(false);
-    toast.success('Visuals updated (Local simulation)');
+    toast.success('Visuals updated');
   };
 
   const handleSaveProfile = async () => {
@@ -77,12 +85,24 @@ export default function ProfilePage() {
       toast.error('Full Name is required');
       return;
     }
+    const urlFields = [
+      ['LinkedIn URL', linkedin],
+      ['GitHub URL', github],
+      ['Portfolio URL', portfolio],
+      ['Resume URL', resumeUrl],
+    ] as const;
+    for (const [label, val] of urlFields) {
+      if (val.trim() && !sanitizeUrl(val, { allowRelative: false })) {
+        toast.error(`${label} must start with https:// or http://`);
+        return;
+      }
+    }
     setSavingProfile(true);
     try {
       await usersAPI.update(user.id, {
-        full_name: fullName,
-        email: formEmail || null,
-        mobile: formPhone || null,
+        full_name: fullName.trim(),
+        email: formEmail.trim() || null,
+        mobile: formPhone.trim() || null,
       });
 
       if (user.role?.name === 'student') {
@@ -90,12 +110,12 @@ export default function ProfilePage() {
 
         const { studentsAPI } = await import('@/services/api');
         await studentsAPI.updateSelfProfile({
-          bio,
+          bio: bio.trim(),
           skills: skillsArray,
-          linkedin_url: linkedin,
-          github_url: github,
-          portfolio_url: portfolio,
-          resume_url: resumeUrl
+          linkedin_url: linkedin.trim() || null,
+          github_url: github.trim() || null,
+          portfolio_url: portfolio.trim() || null,
+          resume_url: resumeUrl.trim() || null,
         });
       }
 
@@ -168,8 +188,8 @@ export default function ProfilePage() {
           <div 
             className="absolute inset-0 bg-cover bg-center"
             style={{ 
-              background: bannerUrl 
-                ? `url(${bannerUrl}) center/cover no-repeat` 
+              background: sanitizeUrl(bannerUrl, { allowDataImage: true })
+                ? `url("${sanitizeUrl(bannerUrl, { allowDataImage: true })}") center/cover no-repeat`
                 : 'linear-gradient(135deg, #6366f1 0%, #3b82f6 100%)' 
             }}
           />
@@ -185,8 +205,8 @@ export default function ProfilePage() {
         <div className="px-8 pb-6">
           <div className="flex flex-wrap items-end gap-6 relative">
             <div className="w-24 h-24 rounded-full bg-white dark:bg-dark-800 border-4 border-white dark:border-dark-800 shadow-xl flex items-center justify-center text-4xl font-black text-brand-indigo shrink-0 -mt-12 overflow-hidden relative z-10">
-              {avatarUrl ? (
-                <img src={avatarUrl} alt="Profile" className="w-full h-full object-cover" />
+              {sanitizeUrl(avatarUrl, { allowDataImage: true }) ? (
+                <img src={sanitizeUrl(avatarUrl, { allowDataImage: true })} alt="Profile" className="w-full h-full object-cover" />
               ) : (
                 userName.substring(0, 2).toUpperCase()
               )}

@@ -1,5 +1,5 @@
 # ── Backend .dockerignore ───────────────────────────────────────────────────
-# Prevents unnecessary files from being sent to the Docker build context.
+# Prevents unnecessary or sensitive files from entering the Docker build context.
 
 # Version control
 .git
@@ -36,9 +36,19 @@ htmlcov/
 tests/
 *.test.py
 
-# Logs
+# Credentials & Secrets (inject via runtime env vars / secret manager)
+credentials/
+*service-account*.json
+*.pem
+*.key
+
+# Logs & Runtime files
 *.log
 logs/
+exports/
+upload_error.txt
+debug.txt
+seed_admin.py
 
 # Uploads (runtime data — use volumes in production)
 uploads/
@@ -56,9 +66,10 @@ docs/
 .DS_Store
 Thumbs.db
 
-# MyPy
+# MyPy & Ruff
 .mypy_cache/
 .dmypy.json
+.ruff_cache/
 
 # Jupyter
 *.ipynb

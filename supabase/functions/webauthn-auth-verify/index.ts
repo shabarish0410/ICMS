@@ -1,234 +1,351 @@
-/**
- * webauthn-auth-verify  (v3 — efficient lookup, graceful errors)
- *
- * Public endpoint — no JWT required. Full security gate.
- * POST /functions/v1/webauthn-auth-verify
- */
-import { serve } from 'https://deno.land/std@0.192.0/http/server.ts';
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { corsHeaders } from '../_shared/cors.ts';
+import { serve } from "https://deno.land/std@0.192.0/http/server.ts";
+import {
+  HttpError,
+  UUID_RE,
+  getServiceClient,
+  getWebAuthnConfig,
+  handleCorsPreflight,
+  jsonResponse,
+} from "../_shared/auth.ts";
 import {
   decodeBase64url,
-  parseCoseKey,
   parseAuthData,
+  parseCoseKey,
   verifyAssertionSignature,
   verifyRpIdHash,
-} from '../_shared/webauthn.ts';
+} from "../_shared/webauthn.ts";
 
-function haversine(lat1: number, lon1: number, lat2: number, lon2: number): number {
+function haversine(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number,
+): number {
   const R = 6371e3;
-  const f1 = (lat1 * Math.PI) / 180, f2 = (lat2 * Math.PI) / 180;
-  const df = ((lat2 - lat1) * Math.PI) / 180, dl = ((lon2 - lon1) * Math.PI) / 180;
-  const a = Math.sin(df / 2) ** 2 + Math.cos(f1) * Math.cos(f2) * Math.sin(dl / 2) ** 2;
+  const f1 = (lat1 * Math.PI) / 180;
+  const f2 = (lat2 * Math.PI) / 180;
+  const df = ((lat2 - lat1) * Math.PI) / 180;
+  const dl = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(df / 2) ** 2 +
+    Math.cos(f1) * Math.cos(f2) * Math.sin(dl / 2) ** 2;
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+function sanitizeIdentifier(raw: unknown): string {
+  if (typeof raw !== "string") {
+    throw new HttpError("Valid ic_number is required", 400);
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length < 2 || trimmed.length > 80 || /[%_\\*,]/.test(trimmed)) {
+    throw new HttpError("Invalid IC Number or name", 400);
+  }
+  return trimmed;
+}
+
 serve(async (req) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  const preflight = handleCorsPreflight(req);
+  if (preflight) return preflight;
+
+  if (req.method !== "POST") {
+    return jsonResponse({ error: "Method not allowed" }, 405, req);
+  }
 
   try {
-    const { ic_number, challenge, session_id, credential, latitude, longitude, accuracy } = await req.json();
-    if (!ic_number || !challenge || !session_id || !credential) {
-      throw new Error('ic_number, challenge, session_id, and credential are required');
+    const body = await req.json();
+    const { ic_number, challenge, session_id, credential, latitude, longitude } =
+      body;
+
+    if (
+      !challenge ||
+      typeof session_id !== "string" ||
+      !UUID_RE.test(session_id) ||
+      !credential?.id ||
+      !credential?.response?.clientDataJSON ||
+      !credential?.response?.authenticatorData ||
+      !credential?.response?.signature
+    ) {
+      throw new HttpError(
+        "ic_number, challenge, valid session_id, and credential are required",
+        400,
+      );
     }
 
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL')!,
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
-    );
+    const identifier = sanitizeIdentifier(ic_number);
+    const icUpper = identifier.toUpperCase();
+    const supabase = getServiceClient();
 
-    const ic = ic_number.trim().toUpperCase();
+    // 1. User lookup (exact IC first, then unambiguous full name)
+    let dbUser: {
+      id: number;
+      ic_number: string | null;
+      full_name: string | null;
+      is_active: boolean;
+    } | null = null;
 
-    // ── 1. Efficient user lookup ──────────────────────────────────────────────
-    let dbUser: any = null;
     const { data: byIc, error: icErr } = await supabase
-      .from('users').select('id, ic_number, full_name').ilike('ic_number', ic).maybeSingle();
+      .from("users")
+      .select("id, ic_number, full_name, is_active")
+      .eq("ic_number", icUpper)
+      .maybeSingle();
 
-    if (icErr) throw new Error(`Database error: ${icErr.message}`);
-    if (byIc) { dbUser = byIc; }
-    else {
-      const { data: byName, error: nameErr } = await supabase
-        .from('users').select('id, ic_number, full_name').ilike('full_name', ic).maybeSingle();
-      if (nameErr) throw new Error(`Database error: ${nameErr.message}`);
-      if (byName) dbUser = byName;
+    if (icErr) {
+      console.error("[webauthn-auth-verify] IC lookup:", icErr.message);
+      throw new HttpError("Database error", 500);
     }
-    if (!dbUser) throw new Error(`No student found with ID or name '${ic}'.`);
+    if (byIc) {
+      dbUser = byIc;
+    } else {
+      const { data: byNameList, error: nameErr } = await supabase
+        .from("users")
+        .select("id, ic_number, full_name, is_active")
+        .ilike("full_name", identifier)
+        .limit(2);
+      if (nameErr) {
+        console.error("[webauthn-auth-verify] Name lookup:", nameErr.message);
+        throw new HttpError("Database error", 500);
+      }
+      if (byNameList && byNameList.length > 1) {
+        throw new HttpError(
+          "Multiple students match this name. Please enter your exact IC Number.",
+          400,
+        );
+      }
+      if (byNameList && byNameList.length === 1) {
+        dbUser = byNameList[0];
+      }
+    }
 
-    // ── 2. Resolve student_id ─────────────────────────────────────────────────
+    if (!dbUser || dbUser.is_active !== true) {
+      throw new HttpError("No active student found matching that ID or name.", 404);
+    }
+
     const { data: student, error: studentErr } = await supabase
-      .from('students').select('id').eq('user_id', dbUser.id).maybeSingle();
-    if (studentErr) throw new Error(`Database error: ${studentErr.message}`);
-    if (!student) throw new Error('Student profile not found.');
+      .from("students")
+      .select("id")
+      .eq("user_id", dbUser.id)
+      .maybeSingle();
 
-    // ── 3. Validate challenge ─────────────────────────────────────────────────
+    if (studentErr) {
+      console.error("[webauthn-auth-verify] Student lookup:", studentErr.message);
+      throw new HttpError("Database error", 500);
+    }
+    if (!student) {
+      throw new HttpError("Student profile not found.", 404);
+    }
+
+    // 2. Atomically consume single-use, unexpired authentication challenge
+    const nowIso = new Date().toISOString();
     const { data: challengeRow, error: challengeErr } = await supabase
-      .from('webauthn_challenges')
-      .select('*')
-      .eq('challenge', challenge)
-      .eq('student_id', student.id)
-      .eq('session_id', session_id)
-      .eq('purpose', 'authenticate')
-      .eq('used', false)
+      .from("webauthn_challenges")
+      .update({ used: true })
+      .eq("challenge", challenge)
+      .eq("student_id", student.id)
+      .eq("session_id", session_id)
+      .eq("purpose", "authenticate")
+      .eq("used", false)
+      .gt("expires_at", nowIso)
+      .select("id")
       .maybeSingle();
 
-    if (challengeErr) throw new Error(`Challenge lookup error: ${challengeErr.message}`);
-    if (!challengeRow) throw new Error('Invalid or expired challenge. Please restart the attendance process.');
-    if (new Date(challengeRow.expires_at) < new Date()) throw new Error('Challenge expired. Please try again.');
+    if (challengeErr) {
+      console.error("[webauthn-auth-verify] Challenge consume:", challengeErr.message);
+      throw new HttpError("Challenge verification error", 500);
+    }
+    if (!challengeRow) {
+      throw new HttpError(
+        "Invalid or expired challenge. Please restart the attendance process.",
+        400,
+      );
+    }
 
-    await supabase.from('webauthn_challenges').update({ used: true }).eq('id', challengeRow.id);
-
-    // ── 4. Verify credential ownership ───────────────────────────────────────
-    const credentialId = credential.id;
+    // 3. Verify credential ownership
+    const credentialId = String(credential.id);
     const { data: storedCred, error: credErr } = await supabase
-      .from('biometric_credentials')
-      .select('*')
-      .eq('credential_id', credentialId)
-      .eq('student_id', student.id)
+      .from("biometric_credentials")
+      .select("id, public_key, sign_count")
+      .eq("credential_id", credentialId)
+      .eq("student_id", student.id)
       .maybeSingle();
 
-    if (credErr) throw new Error(`Credential lookup error: ${credErr.message}`);
-    if (!storedCred) throw new Error('Credential not registered for this student. Please register first.');
+    if (credErr) {
+      console.error("[webauthn-auth-verify] Cred lookup:", credErr.message);
+      throw new HttpError("Credential lookup failed", 500);
+    }
+    if (!storedCred) {
+      throw new HttpError(
+        "Credential not registered for this student. Please register first.",
+        403,
+      );
+    }
 
-    // ── 5. Decode + verify WebAuthn assertion ─────────────────────────────────
+    // 4. Decode and verify WebAuthn assertion
+    const { rpId, allowedOrigins } = getWebAuthnConfig(req);
     const clientDataJSON = decodeBase64url(credential.response.clientDataJSON);
-    const authenticatorData = decodeBase64url(credential.response.authenticatorData);
+    const authenticatorData = decodeBase64url(
+      credential.response.authenticatorData,
+    );
     const signatureBytes = decodeBase64url(credential.response.signature);
 
     const clientData = JSON.parse(new TextDecoder().decode(clientDataJSON));
-    if (clientData.type !== 'webauthn.get') throw new Error('Invalid clientData type.');
-
-    const expectedOrigin = Deno.env.get('WEBAUTHN_ORIGIN') || 'http://localhost:3000';
-    if (clientData.origin !== expectedOrigin) {
-      throw new Error(`Origin mismatch. Got: ${clientData.origin}`);
+    if (clientData.type !== "webauthn.get") {
+      throw new HttpError("Invalid clientData type.", 400);
     }
-    if (clientData.challenge !== challenge) throw new Error('Challenge mismatch.');
+    if (!allowedOrigins.includes(clientData.origin)) {
+      throw new HttpError("Origin mismatch.", 403);
+    }
+    if (clientData.challenge !== challenge) {
+      throw new HttpError("Challenge mismatch.", 400);
+    }
 
     const authData = parseAuthData(authenticatorData);
-    const rpId = Deno.env.get('WEBAUTHN_RP_ID') || 'localhost';
-    
     const isRpIdValid = await verifyRpIdHash(authData.rpIdHash, rpId);
-    const isUvValid = (authData.flags & 0x04) !== 0;
     const isUpValid = (authData.flags & 0x01) !== 0;
+    const isUvValid = (authData.flags & 0x04) !== 0;
+
+    if (!isRpIdValid) throw new HttpError("RP ID mismatch.", 403);
+    if (!isUpValid) throw new HttpError("User presence check failed.", 400);
+    if (!isUvValid) throw new HttpError("User verification not performed.", 400);
 
     const publicKey = await parseCoseKey(storedCred.public_key);
-    const sigResult = await verifyAssertionSignature(publicKey, signatureBytes, authenticatorData, clientDataJSON);
+    const sigResult = await verifyAssertionSignature(
+      publicKey,
+      signatureBytes,
+      authenticatorData,
+      clientDataJSON,
+    );
 
-    // Phase 2: Add SAFE diagnostic logging
-    console.log('[WebAuthn DEBUG]', JSON.stringify({
-      algorithm: -7,
-      kty: 2,
-      crv: 1,
-      authenticatorDataLength: authenticatorData.length,
-      signatureLength: signatureBytes.length,
-      clientDataTypeValid: clientData.type === 'webauthn.get',
-      originValid: clientData.origin === expectedOrigin,
-      challengeValid: clientData.challenge === challenge,
-      rpIdHashValid: isRpIdValid,
-      up: isUpValid,
-      uv: isUvValid,
-      signatureFormat: sigResult.debug.signatureFormat,
-      parsedSignatureLength: sigResult.debug.parsedSignatureLength,
-      sigParseError: sigResult.debug.sigParseError,
-      signatureValid: sigResult.valid
-    }));
-
-    if (!isRpIdValid) throw new Error('RP ID mismatch.');
-    if (!isUvValid) throw new Error('User verification not performed.');
-    if (!sigResult.valid) throw new Error('Signature verification failed — please try again.');
-
-    if (authData.signCount > 0 && authData.signCount <= storedCred.sign_count) {
-      throw new Error('Sign counter invalid — possible replay attack detected.');
+    if (!sigResult.valid) {
+      throw new HttpError(
+        "Signature verification failed — please try again.",
+        403,
+      );
     }
-    await supabase.from('biometric_credentials')
-      .update({ sign_count: authData.signCount, last_used_at: new Date().toISOString() })
-      .eq('id', storedCred.id);
 
-    // ── 6. Verify session ─────────────────────────────────────────────────────
+    // Prevent both replay and downgrade-to-zero once counter has incremented
+    if (storedCred.sign_count > 0 && authData.signCount <= storedCred.sign_count) {
+      throw new HttpError(
+        "Sign counter invalid — possible replay attack detected.",
+        403,
+      );
+    }
+
+    await supabase
+      .from("biometric_credentials")
+      .update({
+        sign_count: authData.signCount,
+        last_used_at: new Date().toISOString(),
+      })
+      .eq("id", storedCred.id);
+
+    // 5. Verify session state
     const { data: session, error: sessionErr } = await supabase
-      .from('attendance_sessions').select('*').eq('id', session_id).maybeSingle();
-    if (sessionErr) throw new Error(`Session lookup error: ${sessionErr.message}`);
-    if (!session) throw new Error('Attendance session not found.');
-    if (!session.is_active) throw new Error('This attendance session has been closed.');
-    if (new Date(session.expires_at) < new Date()) throw new Error('This attendance session has expired.');
+      .from("attendance_sessions")
+      .select(
+        "id, is_active, expires_at, gps_latitude, gps_longitude, gps_radius",
+      )
+      .eq("id", session_id)
+      .maybeSingle();
 
-    // ── 7. GPS check ──────────────────────────────────────────────────────────
-    if (session.gps_latitude && session.gps_longitude && session.gps_radius) {
-      if (!latitude || !longitude) throw new Error('Please enable location access to mark attendance.');
-      const dist = haversine(session.gps_latitude, session.gps_longitude, latitude, longitude);
+    if (sessionErr) {
+      console.error("[webauthn-auth-verify] Session lookup:", sessionErr.message);
+      throw new HttpError("Session verification failed", 500);
+    }
+    if (!session) throw new HttpError("Attendance session not found.", 404);
+    if (!session.is_active) {
+      throw new HttpError("This attendance session has been closed.", 400);
+    }
+    if (new Date(session.expires_at) < new Date()) {
+      throw new HttpError("This attendance session has expired.", 400);
+    }
 
-      console.log("========== LOCATION VERIFICATION ==========");
-      console.log("Generator latitude:", session.gps_latitude);
-      console.log("Generator longitude:", session.gps_longitude);
-      
-      console.log("Student latitude:", latitude);
-      console.log("Student longitude:", longitude);
-      
-      console.log("Generator accuracy:", session.gps_accuracy);
-      console.log("Student accuracy:", accuracy);
-      
-      console.log("Allowed radius:", session.gps_radius);
-      console.log("Calculated distance:", dist);
-      
-      console.log("============================================");
+    // 6. Strict GPS verification (never return or log generator coordinates)
+    let validLat: number | null = null;
+    let validLng: number | null = null;
+    if (
+      latitude !== undefined &&
+      latitude !== null &&
+      longitude !== undefined &&
+      longitude !== null
+    ) {
+      const parsedLat = Number(latitude);
+      const parsedLng = Number(longitude);
+      if (
+        !Number.isFinite(parsedLat) ||
+        parsedLat < -90 ||
+        parsedLat > 90 ||
+        !Number.isFinite(parsedLng) ||
+        parsedLng < -180 ||
+        parsedLng > 180
+      ) {
+        throw new HttpError("Invalid GPS coordinates.", 400);
+      }
+      validLat = parsedLat;
+      validLng = parsedLng;
+    }
 
-      if (dist > session.gps_radius) {
-        return new Response(
-          JSON.stringify({
+    if (
+      session.gps_latitude !== null &&
+      session.gps_longitude !== null &&
+      session.gps_radius !== null
+    ) {
+      if (validLat === null || validLng === null) {
+        throw new HttpError(
+          "Please enable location access to mark attendance.",
+          400,
+        );
+      }
+      const dist = haversine(
+        session.gps_latitude,
+        session.gps_longitude,
+        validLat,
+        validLng,
+      );
+      if (!Number.isFinite(dist) || dist > session.gps_radius) {
+        return jsonResponse(
+          {
             success: false,
             error: "OUTSIDE_ATTENDANCE_RADIUS",
             message: `You are ${Math.round(dist)}m away. Allowed radius is ${session.gps_radius}m.`,
-            debug: {
-              generator_latitude: session.gps_latitude,
-              generator_longitude: session.gps_longitude,
-              generator_accuracy: session.gps_accuracy,
-              student_latitude: latitude,
-              student_longitude: longitude,
-              student_accuracy: accuracy,
-              distance_meters: Math.round(dist),
-              allowed_radius_meters: session.gps_radius
-            }
-          }),
-          {
-            status: 400,
-            headers: {
-              ...corsHeaders,
-              "Content-Type": "application/json"
-            }
-          }
+          },
+          400,
+          req,
         );
       }
     }
 
-    // ── 8. Insert attendance record ───────────────────────────────────────────
+    // 7. Insert attendance record
     const { data: record, error: insertErr } = await supabase
-      .from('attendance_records')
+      .from("attendance_records")
       .insert({
         session_id,
         student_id: student.id,
-        student_name: dbUser.full_name || 'Unknown Student',
-        student_identifier: dbUser.ic_number || ic,
-        latitude: latitude ?? null,
-        longitude: longitude ?? null,
+        student_name: dbUser.full_name || "Unknown Student",
+        student_identifier: dbUser.ic_number || icUpper,
+        latitude: validLat,
+        longitude: validLng,
         device_id: `webauthn:${credentialId.slice(0, 16)}`,
       })
-      .select()
+      .select("id, session_id, student_id, student_name, student_identifier, marked_at")
       .single();
 
     if (insertErr) {
-      if (insertErr.code === '23505') throw new Error('Attendance has already been marked for this session.');
-      throw new Error(`Could not record attendance: ${insertErr.message}`);
+      if (insertErr.code === "23505") {
+        throw new HttpError(
+          "Attendance has already been marked for this session.",
+          409,
+        );
+      }
+      console.error("[webauthn-auth-verify] Insert error:", insertErr.message);
+      throw new HttpError("Could not record attendance", 500);
     }
 
-    return new Response(
-      JSON.stringify({ success: true, record }),
-      { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-    );
-  } catch (err: any) {
-    console.error('[webauthn-auth-verify]', err.message);
-    const status = err.message.includes('already been marked') ? 409 : 400;
-    return new Response(JSON.stringify({ error: err.message }), {
-      status,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+    return jsonResponse({ success: true, record }, 200, req);
+  } catch (err: unknown) {
+    if (err instanceof HttpError) {
+      return jsonResponse({ error: err.message }, err.status, req);
+    }
+    console.error("[webauthn-auth-verify] Unexpected error:", err);
+    return jsonResponse({ error: "Verification failed" }, 400, req);
   }
 });

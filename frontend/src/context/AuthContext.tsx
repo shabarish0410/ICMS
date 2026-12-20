@@ -2,8 +2,8 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { authAPI } from '@/services/api';
-import { tokenStorage } from '@/services/api';
+import { useQueryClient } from '@tanstack/react-query';
+import { authAPI, tokenStorage } from '@/services/api';
 import { User } from '@/types';
 
 interface AuthContextType {
@@ -11,6 +11,7 @@ interface AuthContextType {
   isLoading: boolean;
   isAuthenticated: boolean;
   isAdmin: boolean;
+  isStaff: boolean;
   isStudent: boolean;
   login: (ic_number: string, password: string) => Promise<{
     is_profile_completed?: boolean;
@@ -32,6 +33,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const router = useRouter();
+  const queryClient = useQueryClient();
 
   const refreshUser = useCallback(async () => {
     // Synchronously check token first — avoids a wasted network call
@@ -46,8 +48,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Handle both raw user object and { success: true, user: {...} } formats
       const userData = res.data.success && res.data.user ? res.data.user : res.data;
       setUser(userData);
-    } catch (error) {
-      console.error("Error in refreshUser:", error);
+    } catch {
       // Token invalid/expired — clear everything
       setUser(null);
       tokenStorage.clearTokens();
@@ -66,21 +67,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const { access_token, refresh_token, is_profile_completed, must_change_password } = res.data;
     tokenStorage.setTokens(access_token, refresh_token);
+    queryClient.clear();
     await refreshUser();
 
     if (!tokenStorage.getToken()) {
-      throw { response: { data: { detail: "Failed to load user profile. Check backend logs." } } };
+      throw { response: { data: { detail: 'Failed to load user profile.' } } };
     }
 
     return { is_profile_completed, must_change_password };
   };
 
-
-
   const logout = () => {
-    // Best-effort logout call (fire & forget)
-    authAPI.logout().catch(() => {});
+    const refreshToken = tokenStorage.getRefreshToken();
+    authAPI.logout(refreshToken).catch(() => {});
     tokenStorage.clearTokens();
+    queryClient.clear();
     setUser(null);
     router.push('/login');
   };
@@ -103,8 +104,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await refreshUser();
   };
 
-  const isAdmin = user?.role?.name === 'admin';
-  const isStudent = user?.role?.name === 'student';
+  const roleName = user?.role?.name?.toLowerCase() || '';
+  const isAdmin = roleName === 'admin' || roleName === 'super_admin';
+  const isStaff = isAdmin || roleName === 'faculty';
+  const isStudent = roleName === 'student';
 
   return (
     <AuthContext.Provider
@@ -113,6 +116,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isLoading,
         isAuthenticated: !!user,
         isAdmin,
+        isStaff,
         isStudent,
         login,
         logout,

@@ -164,26 +164,38 @@ export default function AdminsPage() {
 
   // ── Handlers ───────────────────────────────────────────────────────────────
   const handleCreate = () => {
-    const { ic_number, full_name, email, mobile, password, role_name } = form;
+    const ic_number = form.ic_number.trim().toUpperCase();
+    const full_name = form.full_name.trim();
+    const email = form.email.trim();
+    const mobile = form.mobile.trim();
+    const { password, role_name } = form;
     if (!ic_number || !full_name || !email || !mobile || !password || !role_name) {
       toast.error('All fields are required');
       return;
     }
-    if (password.length < 6) {
-      toast.error('Password must be at least 6 characters');
+    if (!/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*(),.?":{}|<>]).{8,}$/.test(password)) {
+      toast.error('Password must be 8+ characters with upper, lower, digit, and special character');
       return;
     }
-    createMutation.mutate(form);
+    createMutation.mutate({ ...form, ic_number, full_name, email, mobile });
   };
 
   const handleUpdate = () => {
     if (!editUser) return;
-    // Find the role_id for the selected role_name from our fetched roles
+    if (!form.full_name.trim() || !form.email.trim()) {
+      toast.error('Full name and email are required');
+      return;
+    }
     const matchedRole = adminRoles.find((r) => r.name === form.role_name);
     if (!matchedRole) { toast.error('Invalid role selected'); return; }
     updateMutation.mutate({
       id: editUser.id,
-      data: { full_name: form.full_name, email: form.email, mobile: form.mobile, role_id: matchedRole.id },
+      data: {
+        full_name: form.full_name.trim(),
+        email: form.email.trim(),
+        mobile: form.mobile.trim(),
+        role_id: matchedRole.id,
+      },
     });
   };
 
@@ -390,6 +402,13 @@ export default function AdminsPage() {
                 </button>
               </div>
 
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (editUser) handleUpdate();
+                  else handleCreate();
+                }}
+              >
               <div className="space-y-3.5">
 
                 {/* Role selector — dynamic from DB */}
@@ -486,7 +505,9 @@ export default function AdminsPage() {
                         type={showPw ? 'text' : 'password'}
                         value={form.password}
                         onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
-                        placeholder="Min. 6 characters"
+                        placeholder="Min 8 chars, upper, lower, number, special"
+                        minLength={8}
+                        maxLength={72}
                         className="input-field py-2 text-sm pl-9 pr-10"
                       />
                       <button
@@ -504,13 +525,14 @@ export default function AdminsPage() {
               {/* Actions */}
               <div className="flex gap-3 mt-5 pt-4 border-t border-dark-100 dark:border-dark-700">
                 <button
+                  type="button"
                   onClick={closeForm}
                   className="flex-1 py-2.5 rounded-xl border border-dark-200 dark:border-dark-700 text-dark-600 dark:text-dark-300 text-sm font-semibold hover:bg-dark-50 dark:hover:bg-dark-850 transition-colors"
                 >
                   Cancel
                 </button>
                 <button
-                  onClick={editUser ? handleUpdate : handleCreate}
+                  type="submit"
                   disabled={createMutation.isPending || updateMutation.isPending}
                   className="flex-1 btn-primary py-2.5 rounded-xl text-sm flex items-center justify-center gap-2"
                 >
@@ -519,6 +541,7 @@ export default function AdminsPage() {
                     : editUser ? 'Save Changes' : 'Create Admin'}
                 </button>
               </div>
+              </form>
             </motion.div>
           </motion.div>
         )}

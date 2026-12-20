@@ -1,17 +1,36 @@
+from datetime import datetime, timedelta, timezone
 import logging
-from typing import Dict, Any, Optional
-from datetime import datetime, timezone, timedelta
+from typing import Any, Dict, Optional
 
+from app.core.config import settings
+from app.core.exceptions import (
+    BusinessLogicError,
+    NotFoundError,
+    PermissionDeniedError,
+    ValidationError,
+)
+from app.core.security import (
+    DUMMY_PASSWORD_HASH,
+    SAFE_USER_SELECT,
+    blacklist_token,
+    create_access_token,
+    create_refresh_token,
+    decode_token,
+    hash_password,
+    is_token_blacklisted,
+    is_token_issued_before_revocation,
+    revoke_user_sessions,
+    strip_sensitive_fields,
+    verify_password,
+)
+from app.core.sms import send_otp_sms
 from app.core.supabase import get_supabase
-from app.core.security import verify_password, hash_password, create_access_token, create_refresh_token, decode_token
+from app.schemas import RegisterRequest
 from app.services.email_service import send_email
 from app.utils.otp import generate_otp
-from app.core.sms import send_otp_sms
-from app.core.config import settings
-from app.schemas import RegisterRequest
-from app.core.exceptions import NotFoundError, PermissionDeniedError, ValidationError, BusinessLogicError
 
 logger = logging.getLogger("icms.auth")
+
 
 def _parse_datetime(dt_str: str) -> datetime:
     dt = datetime.fromisoformat(dt_str.replace("Z", "+00:00"))
@@ -19,30 +38,46 @@ def _parse_datetime(dt_str: str) -> datetime:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt
 
+
+def _can_expose_demo_otp() -> bool:
+    return (
+        settings.DEBUG
+        and settings.ENABLE_DEMO_OTP
+        and (settings.SMS_PROVIDER or "").strip().lower() == "mock"
+    )
+
+
 def authenticate_user(ic_number: str, password: str) -> Dict[str, Any]:
-    """Authenticate user and return access tokens (2FA removed)."""
+    """Authenticate user with constant-time password verification and active check."""
     supabase = get_supabase()
-    
-    res = supabase.table("users").select("*, role:roles(name)").eq("ic_number", ic_number).execute()
+
+    res = (
+        supabase.table("users")
+        .select("id, ic_number, password_hash, is_active, is_profile_completed, must_change_password, role:roles(name)")
+        .eq("ic_number", ic_number)
+        .execute()
+    )
     if not res.data:
-        logger.warning(f"Login failed: IC Number '{ic_number}' not found.")
-        raise PermissionDeniedError("Invalid IC Number or password")
-        
-    user_data = res.data[0]
-    
-    if not verify_password(password, user_data.get("password_hash")):
-        logger.warning(f"Login failed: Password verification failed for '{ic_number}'.")
+        # Equalize timing so unknown IC numbers do not return faster than wrong passwords
+        verify_password(password, DUMMY_PASSWORD_HASH)
+        logger.warning("Login failed: invalid credentials.")
         raise PermissionDeniedError("Invalid IC Number or password")
 
-    if user_data.get("is_active") is False:
-        logger.warning(f"Login failed: Account '{ic_number}' deactivated.")
+    user_data = res.data[0]
+
+    if not verify_password(password, user_data.get("password_hash")):
+        logger.warning("Login failed: password verification failed.")
+        raise PermissionDeniedError("Invalid IC Number or password")
+
+    if user_data.get("is_active") is not True:
+        logger.warning("Login failed: account deactivated.")
         raise PermissionDeniedError("Account is deactivated")
-        
+
     now = datetime.now(timezone.utc).isoformat()
     supabase.table("users").update({"last_login": now}).eq("id", user_data["id"]).execute()
 
     role_info = user_data.get("role")
-    if isinstance(role_info, list) and len(role_info) > 0:
+    if isinstance(role_info, list) and role_info:
         role_info = role_info[0]
     role_name = role_info.get("name") if isinstance(role_info, dict) else "student"
 
@@ -52,13 +87,18 @@ def authenticate_user(ic_number: str, password: str) -> Dict[str, Any]:
     face_registered = None
     if role_name == "student":
         try:
-            student_res = supabase.table("students").select("face_registered").eq("user_id", user_data["id"]).execute()
+            student_res = (
+                supabase.table("students")
+                .select("face_registered")
+                .eq("user_id", user_data["id"])
+                .execute()
+            )
             if student_res.data:
                 face_registered = bool(student_res.data[0].get("face_registered", False))
         except Exception as e:
-            logger.warning(f"Could not fetch face_registered status: {e}")
+            logger.warning("Could not fetch face_registered status: %s", type(e).__name__)
 
-    logger.info(f"Login successful for '{ic_number}'.")
+    logger.info("Login successful for user_id=%s", user_data["id"])
 
     return {
         "access_token": access_token,
@@ -69,156 +109,214 @@ def authenticate_user(ic_number: str, password: str) -> Dict[str, Any]:
     }
 
 
-
-def complete_user_profile(user_id: int, full_name: str, email: str, mobile: str, avatar_url: Optional[str]) -> Dict[str, Any]:
-    """Mark a user profile as complete."""
+def complete_user_profile(
+    user_id: int, full_name: str, email: str, mobile: str, avatar_url: Optional[str]
+) -> Dict[str, Any]:
+    """Mark a user profile as complete after verifying uniqueness."""
     supabase = get_supabase()
-    update_data = {
+
+    existing_email = (
+        supabase.table("users").select("id").eq("email", email).neq("id", user_id).execute()
+    )
+    if existing_email.data:
+        raise ValidationError("Email is already registered")
+
+    existing_mobile = (
+        supabase.table("users").select("id").eq("mobile", mobile).neq("id", user_id).execute()
+    )
+    if existing_mobile.data:
+        raise ValidationError("Mobile number is already registered")
+
+    update_data: Dict[str, Any] = {
         "full_name": full_name,
         "email": email,
         "mobile": mobile,
-        "is_profile_completed": True
+        "is_profile_completed": True,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
     }
     if avatar_url:
         update_data["avatar_url"] = avatar_url
-        
+
     res = supabase.table("users").update(update_data).eq("id", user_id).execute()
     if not res.data:
         raise BusinessLogicError("Failed to update profile")
-        
-    supabase.table("activity_logs").insert({
-        "user_id": user_id,
-        "action": "profile_completed",
-        "entity_type": "user",
-        "entity_id": user_id
-    }).execute()
-    
-    return res.data[0]
+
+    supabase.table("activity_logs").insert(
+        {
+            "user_id": user_id,
+            "action": "profile_completed",
+            "entity_type": "user",
+            "entity_id": user_id,
+        }
+    ).execute()
+
+    final = (
+        supabase.table("users")
+        .select(f"{SAFE_USER_SELECT}, role:roles(id, name, description)")
+        .eq("id", user_id)
+        .execute()
+    )
+    return strip_sensitive_fields(final.data[0])
 
 
 def request_change_password_otp(user_id: int) -> Dict[str, Any]:
-    """Request OTP for changing password."""
+    """Request email OTP for changing password."""
     supabase = get_supabase()
-    res = supabase.table("users").select("mobile").eq("id", user_id).execute()
-    if not res.data or not res.data[0].get("mobile"):
-        raise ValidationError("User does not have a registered mobile number.")
-    
-    mobile = res.data[0]["mobile"]
+    res = supabase.table("users").select("email").eq("id", user_id).execute()
+    if not res.data:
+        raise NotFoundError("User not found")
+
+    email = (res.data[0].get("email") or "").strip()
+    if not email:
+        raise ValidationError(
+            "User does not have a registered email address. Please add your email before changing your password."
+        )
+
     identifier = f"change_pwd_{user_id}"
-    
     now = datetime.now(timezone.utc)
     otp_res = supabase.table("otp_verifications").select("*").eq("mobile", identifier).execute()
-    
+
     if otp_res.data:
         otp_record = otp_res.data[0]
         created_at = _parse_datetime(otp_record["created_at"])
-        if now - created_at < timedelta(seconds=30):
-            cooldown_left = 30 - int((now - created_at).total_seconds())
-            raise BusinessLogicError(f"Please wait {cooldown_left} seconds before requesting a new OTP.", status_code=429)
-            
+        if now - created_at < timedelta(seconds=60):
+            cooldown_left = 60 - int((now - created_at).total_seconds())
+            raise BusinessLogicError(
+                f"Please wait {cooldown_left} seconds before requesting a new OTP.",
+                status_code=429,
+            )
+
     otp = generate_otp()
     expires_at = (now + timedelta(minutes=5)).isoformat()
-    
     otp_data = {
         "mobile": identifier,
         "otp_hash": hash_password(otp),
         "attempts": 0,
         "expires_at": expires_at,
-        "created_at": now.isoformat()
+        "created_at": now.isoformat(),
     }
-    
+
     if otp_res.data:
         supabase.table("otp_verifications").update(otp_data).eq("mobile", identifier).execute()
     else:
         supabase.table("otp_verifications").insert(otp_data).execute()
-        
-    if not send_otp_sms(mobile, otp):
-        raise BusinessLogicError("Failed to dispatch SMS OTP. Please try again.")
-        
-    response = {"message": "OTP sent successfully"}
-    if settings.SMS_PROVIDER.lower() == "mock":
+
+    html = (
+        "<div style='font-family:Arial'><h2>Password Change Verification OTP</h2>"
+        f"<p>Your verification code is:</p><h1 style='color:#2563eb'>{otp}</h1>"
+        "<p>Valid for 5 minutes. If you did not request this, secure your account immediately.</p></div>"
+    )
+    sent = send_email(
+        to_email=email,
+        subject="Spark ICMS — Password Change Verification OTP",
+        html=html,
+    )
+
+    if not sent:
+        supabase.table("otp_verifications").delete().eq("mobile", identifier).execute()
+        raise BusinessLogicError(
+            "Failed to send verification OTP email. Please verify email service configuration."
+        )
+
+    response: Dict[str, Any] = {
+        "message": "Verification OTP sent to your registered email address"
+    }
+    if _can_expose_demo_otp():
         response["demo_otp"] = otp
-        
     return response
 
 
-def verify_change_password_otp_only(user_id: int, otp: str) -> None:
-    """Verify the user's OTP without consuming it, to allow a multi-step UI flow."""
+def _verify_otp_record(identifier: str, otp: str, consume: bool) -> None:
     supabase = get_supabase()
-    
-    identifier = f"change_pwd_{user_id}"
     otp_res = supabase.table("otp_verifications").select("*").eq("mobile", identifier).execute()
     if not otp_res.data:
-        raise ValidationError("No OTP requested for this action")
-        
+        raise ValidationError("Invalid or expired OTP")
+
     otp_record = otp_res.data[0]
     now = datetime.now(timezone.utc)
     expires_at = _parse_datetime(otp_record["expires_at"])
-    
+
     if now > expires_at:
+        supabase.table("otp_verifications").delete().eq("mobile", identifier).execute()
         raise ValidationError("OTP has expired")
-        
-    if otp_record["attempts"] >= 3:
-        raise ValidationError("Maximum OTP verification attempts exceeded.")
-        
+
+    attempts = int(otp_record.get("attempts") or 0)
+    if attempts >= 3:
+        supabase.table("otp_verifications").delete().eq("mobile", identifier).execute()
+        raise ValidationError("Maximum OTP verification attempts exceeded. Please request a new OTP.")
+
     if not verify_password(otp, otp_record["otp_hash"]):
-        attempts = otp_record["attempts"] + 1
-        supabase.table("otp_verifications").update({"attempts": attempts}).eq("mobile", identifier).execute()
-        raise ValidationError(f"Invalid OTP. {3 - attempts} attempts remaining.")
-    
-    # Do not delete the OTP here; it will be deleted when the password is actually changed.
+        new_attempts = attempts + 1
+        if new_attempts >= 3:
+            supabase.table("otp_verifications").delete().eq("mobile", identifier).execute()
+            raise ValidationError("Maximum OTP verification attempts exceeded. Please request a new OTP.")
+        supabase.table("otp_verifications").update({"attempts": new_attempts}).eq(
+            "mobile", identifier
+        ).execute()
+        raise ValidationError(f"Invalid OTP. {3 - new_attempts} attempts remaining.")
+
+    if consume:
+        supabase.table("otp_verifications").delete().eq("mobile", identifier).execute()
+
+
+def verify_change_password_otp_only(user_id: int, otp: str) -> None:
+    """Verify the user's OTP without consuming it, enforcing max attempts."""
+    _verify_otp_record(f"change_pwd_{user_id}", otp, consume=False)
+
 
 def change_user_password(user_id: int, new_password: str, otp: str) -> None:
-    """Change the user's password."""
-    supabase = get_supabase()
-    
-    identifier = f"change_pwd_{user_id}"
-    otp_res = supabase.table("otp_verifications").select("*").eq("mobile", identifier).execute()
-    if not otp_res.data:
-        raise ValidationError("No OTP requested for this action")
-        
-    otp_record = otp_res.data[0]
-    now = datetime.now(timezone.utc)
-    expires_at = _parse_datetime(otp_record["expires_at"])
-    
-    if now > expires_at:
-        supabase.table("otp_verifications").delete().eq("mobile", identifier).execute()
-        raise ValidationError("OTP has expired")
-        
-    if otp_record["attempts"] >= 3:
-        supabase.table("otp_verifications").delete().eq("mobile", identifier).execute()
-        raise ValidationError("Maximum OTP verification attempts exceeded.")
-        
-    if not verify_password(otp, otp_record["otp_hash"]):
-        attempts = otp_record["attempts"] + 1
-        supabase.table("otp_verifications").update({"attempts": attempts}).eq("mobile", identifier).execute()
-        raise ValidationError(f"Invalid OTP. {3 - attempts} attempts remaining.")
-        
-    supabase.table("otp_verifications").delete().eq("mobile", identifier).execute()
+    """Change user password and invalidate existing sessions."""
+    _verify_otp_record(f"change_pwd_{user_id}", otp, consume=True)
 
-    supabase.table("users").update({
-        "password_hash": hash_password(new_password),
-        "must_change_password": False
-    }).eq("id", user_id).execute()
+    supabase = get_supabase()
+    supabase.table("users").update(
+        {
+            "password_hash": hash_password(new_password),
+            "must_change_password": False,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+    ).eq("id", user_id).execute()
+
+    revoke_user_sessions(user_id)
 
 
 def refresh_user_token(refresh_token: str) -> Dict[str, Any]:
-    """Generate a new access token using a refresh token."""
+    """Rotate refresh token and issue a new access token if user is active and unrevoked."""
     supabase = get_supabase()
     payload = decode_token(refresh_token)
-    
+
     if payload.get("type") != "refresh":
         raise PermissionDeniedError("Invalid refresh token")
 
-    user_id = int(payload.get("sub"))
-        
-    res = supabase.table("users").select("*, role:roles(name)").eq("id", user_id).execute()
+    if is_token_blacklisted(refresh_token, payload):
+        raise PermissionDeniedError("Refresh token has been revoked")
+
+    try:
+        user_id = int(payload.get("sub"))
+    except (TypeError, ValueError):
+        raise PermissionDeniedError("Invalid refresh token")
+
+    res = (
+        supabase.table("users")
+        .select(f"{SAFE_USER_SELECT}, role:roles(name)")
+        .eq("id", user_id)
+        .execute()
+    )
     if not res.data:
         raise NotFoundError("User not found")
-        
+
     user = res.data[0]
+    if user.get("is_active") is not True:
+        raise PermissionDeniedError("Account is deactivated")
+
+    if is_token_issued_before_revocation(user_id, payload, user):
+        raise PermissionDeniedError("Session expired. Please sign in again.")
+
+    # Single-use refresh token rotation
+    blacklist_token(refresh_token)
+
     role_info = user.get("role")
-    if isinstance(role_info, list) and len(role_info) > 0:
+    if isinstance(role_info, list) and role_info:
         role_info = role_info[0]
     role_name = role_info.get("name") if isinstance(role_info, dict) else "student"
 
@@ -233,81 +331,86 @@ def refresh_user_token(refresh_token: str) -> Dict[str, Any]:
     }
 
 
-def process_forgot_password(ic_number: str, method: str) -> Dict[str, Any]:
-    """Send a password reset OTP."""
+def process_forgot_password(ic_number: str, method: str = "email") -> Dict[str, Any]:
+    """Send a password reset OTP via email without leaking account existence."""
+    generic_msg = "If the account exists and has a registered email address, a reset OTP has been sent"
     supabase = get_supabase()
-    res = supabase.table("users").select("id, email, mobile, full_name").eq("ic_number", ic_number).execute()
-    
-    if not res.data:
-        return {"message": "If the IC Number exists, a reset OTP has been sent"}
-        
+    res = (
+        supabase.table("users")
+        .select("id, email, is_active")
+        .eq("ic_number", ic_number)
+        .execute()
+    )
+
+    if not res.data or res.data[0].get("is_active") is not True:
+        return {"message": generic_msg}
+
     user = res.data[0]
-    email = user.get("email")
-    mobile = user.get("mobile")
-    
+    email = (user.get("email") or "").strip()
+    if not email:
+        return {"message": generic_msg}
+
+    identifier = f"reset_{ic_number}"
+    now = datetime.now(timezone.utc)
+
+    existing_otp = supabase.table("otp_verifications").select("*").eq("mobile", identifier).execute()
+    if existing_otp.data:
+        created_at = _parse_datetime(existing_otp.data[0]["created_at"])
+        if now - created_at < timedelta(seconds=60):
+            cooldown_left = 60 - int((now - created_at).total_seconds())
+            raise BusinessLogicError(
+                f"Please wait {cooldown_left} seconds before requesting a new OTP.",
+                status_code=429,
+            )
+
     otp = generate_otp()
-    
-    if method == "mobile":
-        if not mobile:
-            raise ValidationError("User does not have a registered mobile number.")
-        if not send_otp_sms(mobile, otp):
-            raise BusinessLogicError("Failed to send OTP SMS.")
-    else:
-        if not email:
-            raise ValidationError("User does not have a registered email.")
-        html = f"<div style='font-family:Arial'><h2>Password Reset OTP</h2><p>Your OTP is:</p><h1 style='color:blue'>{otp}</h1><p>This OTP is valid for 10 minutes.</p></div>"
-        send_email(to_email=email, subject="Password Reset OTP", html=html)
-        
-    expires_at = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
+    expires_at = (now + timedelta(minutes=10)).isoformat()
     otp_data = {
-        "mobile": ic_number,
+        "mobile": identifier,
         "otp_hash": hash_password(otp),
         "expires_at": expires_at,
-        "attempts": 0
+        "attempts": 0,
+        "created_at": now.isoformat(),
     }
-    
-    existing_otp = supabase.table("otp_verifications").select("id").eq("mobile", ic_number).execute()
+
     if existing_otp.data:
         supabase.table("otp_verifications").update(otp_data).eq("id", existing_otp.data[0]["id"]).execute()
     else:
         supabase.table("otp_verifications").insert(otp_data).execute()
-    
-    response = {"message": "If the IC Number exists, a reset OTP has been sent"}
-    if method == "mobile" and settings.SMS_PROVIDER.lower() == "mock":
-        response["demo_otp"] = otp
-        
-    return response
+
+    html = (
+        "<div style='font-family:Arial'><h2>Password Reset OTP</h2>"
+        f"<p>Your OTP is:</p><h1 style='color:#2563eb'>{otp}</h1>"
+        "<p>This OTP is valid for 10 minutes. If you did not request a reset, you can ignore this email.</p></div>"
+    )
+    sent = send_email(to_email=email, subject="Spark ICMS — Password Reset OTP", html=html)
+
+    if not sent:
+        supabase.table("otp_verifications").delete().eq("mobile", identifier).execute()
+        return {"message": generic_msg}
+
+    return {"message": generic_msg}
 
 
 def verify_password_reset_otp(ic_number: str, otp: str, new_password: str) -> None:
-    """Verify OTP and reset password."""
+    """Verify reset OTP (with strict attempt limit), reset password, and revoke sessions."""
     supabase = get_supabase()
-    res = supabase.table("users").select("id").eq("ic_number", ic_number).execute()
-    if not res.data:
-        raise NotFoundError("User not found")
-        
-    user = res.data[0]
-    
-    otp_res = supabase.table("otp_verifications").select("*").eq("mobile", ic_number).execute()
-    if not otp_res.data:
-        raise ValidationError("No OTP requested for this user")
-        
-    otp_record = otp_res.data[0]
-    expires_at = _parse_datetime(otp_record["expires_at"])
-    if datetime.now(timezone.utc) > expires_at:
-        raise ValidationError("OTP has expired")
-        
-    if not verify_password(otp, otp_record["otp_hash"]):
-        attempts = otp_record.get("attempts", 0) + 1
-        supabase.table("otp_verifications").update({"attempts": attempts}).eq("id", otp_record["id"]).execute()
-        raise ValidationError("Invalid OTP")
-        
-    supabase.table("otp_verifications").delete().eq("id", otp_record["id"]).execute()
+    res = supabase.table("users").select("id, is_active").eq("ic_number", ic_number).execute()
+    if not res.data or res.data[0].get("is_active") is not True:
+        raise ValidationError("Invalid IC Number or OTP")
 
-    supabase.table("users").update({
-        "password_hash": hash_password(new_password),
-        "must_change_password": False
-    }).eq("id", user["id"]).execute()
+    user = res.data[0]
+    _verify_otp_record(f"reset_{ic_number}", otp, consume=True)
+
+    supabase.table("users").update(
+        {
+            "password_hash": hash_password(new_password),
+            "must_change_password": False,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+    ).eq("id", user["id"]).execute()
+
+    revoke_user_sessions(user["id"])
 
 
 def request_registration_otp(mobile: str) -> Dict[str, Any]:
@@ -316,47 +419,50 @@ def request_registration_otp(mobile: str) -> Dict[str, Any]:
     if supabase.table("users").select("id").eq("mobile", mobile).execute().data:
         raise ValidationError("Mobile number is already registered")
 
+    identifier = f"reg_{mobile}"
     now = datetime.now(timezone.utc)
-    otp_res = supabase.table("otp_verifications").select("*").eq("mobile", mobile).execute()
-    
+    otp_res = supabase.table("otp_verifications").select("*").eq("mobile", identifier).execute()
+
     if otp_res.data:
         otp_record = otp_res.data[0]
         created_at = _parse_datetime(otp_record["created_at"])
         time_elapsed = now - created_at
-        if time_elapsed < timedelta(seconds=30):
-            cooldown_left = 30 - int(time_elapsed.total_seconds())
-            raise BusinessLogicError(f"Please wait {cooldown_left} seconds before requesting a new OTP.", status_code=429)
-            
+        if time_elapsed < timedelta(seconds=60):
+            cooldown_left = 60 - int(time_elapsed.total_seconds())
+            raise BusinessLogicError(
+                f"Please wait {cooldown_left} seconds before requesting a new OTP.",
+                status_code=429,
+            )
+
     otp = generate_otp()
     expires_at = (now + timedelta(minutes=5)).isoformat()
-    
     otp_data = {
-        "mobile": mobile,
+        "mobile": identifier,
         "otp_hash": hash_password(otp),
         "attempts": 0,
         "expires_at": expires_at,
-        "created_at": now.isoformat()
+        "created_at": now.isoformat(),
     }
-    
+
     if otp_res.data:
-        supabase.table("otp_verifications").update(otp_data).eq("mobile", mobile).execute()
+        supabase.table("otp_verifications").update(otp_data).eq("mobile", identifier).execute()
     else:
         supabase.table("otp_verifications").insert(otp_data).execute()
-        
+
     if not send_otp_sms(mobile, otp):
-        raise BusinessLogicError("Failed to dispatch SMS OTP. Please try again.")
-        
-    response = {"message": "OTP sent successfully"}
-    if settings.SMS_PROVIDER.lower() == "mock":
+        supabase.table("otp_verifications").delete().eq("mobile", identifier).execute()
+        raise BusinessLogicError("Failed to dispatch SMS OTP. Please configure an SMS provider.")
+
+    response: Dict[str, Any] = {"message": "OTP sent successfully"}
+    if _can_expose_demo_otp():
         response["demo_otp"] = otp
-        
     return response
 
 
 def register_new_student(req: RegisterRequest) -> Dict[str, Any]:
     """Verify OTP and register new student user."""
     supabase = get_supabase()
-    
+
     if supabase.table("users").select("id").eq("ic_number", req.ic_number).execute().data:
         raise ValidationError("IC Number is already registered")
     if supabase.table("users").select("id").eq("email", req.email).execute().data:
@@ -364,32 +470,14 @@ def register_new_student(req: RegisterRequest) -> Dict[str, Any]:
     if supabase.table("users").select("id").eq("mobile", req.mobile).execute().data:
         raise ValidationError("Mobile number is already registered")
 
-    otp_res = supabase.table("otp_verifications").select("*").eq("mobile", req.mobile).execute()
-    if not otp_res.data:
-        raise ValidationError("No OTP requested for this mobile number")
-        
-    otp_record = otp_res.data[0]
-    now = datetime.now(timezone.utc)
-    expires_at = _parse_datetime(otp_record["expires_at"])
-    
-    if expires_at < now:
-        supabase.table("otp_verifications").delete().eq("mobile", req.mobile).execute()
-        raise ValidationError("OTP has expired. Please request a new one.")
-
-    if otp_record["attempts"] >= 3:
-        supabase.table("otp_verifications").delete().eq("mobile", req.mobile).execute()
-        raise ValidationError("Maximum OTP verification attempts exceeded.")
-
-    if not verify_password(req.otp, otp_record["otp_hash"]):
-        attempts = otp_record["attempts"] + 1
-        supabase.table("otp_verifications").update({"attempts": attempts}).eq("mobile", req.mobile).execute()
-        raise ValidationError(f"Invalid OTP. {3 - attempts} attempts remaining.")
+    _verify_otp_record(f"reg_{req.mobile}", req.otp, consume=True)
 
     role_res = supabase.table("roles").select("id").eq("name", "student").execute()
     if not role_res.data:
         raise BusinessLogicError("Student role not found")
     role_id = role_res.data[0]["id"]
 
+    now = datetime.now(timezone.utc)
     new_user = {
         "ic_number": req.ic_number,
         "password_hash": hash_password(req.password),
@@ -400,9 +488,9 @@ def register_new_student(req: RegisterRequest) -> Dict[str, Any]:
         "is_active": True,
         "is_profile_completed": False,
         "must_change_password": False,
-        "last_login": now.isoformat()
+        "last_login": now.isoformat(),
     }
-    
+
     user_insert = supabase.table("users").insert(new_user).execute()
     user_id = user_insert.data[0]["id"]
 
@@ -410,19 +498,19 @@ def register_new_student(req: RegisterRequest) -> Dict[str, Any]:
         "user_id": user_id,
         "department": "Computer Science",
         "year": 1,
-        "semester": 1
+        "semester": 1,
     }
     supabase.table("students").insert(new_student).execute()
-    
-    supabase.table("activity_logs").insert({
-        "user_id": user_id,
-        "action": "register",
-        "entity_type": "user",
-        "entity_id": user_id,
-        "details": {"method": "mobile_otp"}
-    }).execute()
-    
-    supabase.table("otp_verifications").delete().eq("mobile", req.mobile).execute()
+
+    supabase.table("activity_logs").insert(
+        {
+            "user_id": user_id,
+            "action": "register",
+            "entity_type": "user",
+            "entity_id": user_id,
+            "details": {"method": "mobile_otp"},
+        }
+    ).execute()
 
     access_token = create_access_token({"sub": str(user_id), "role": "student"})
     refresh_token = create_refresh_token({"sub": str(user_id)})
@@ -431,5 +519,5 @@ def register_new_student(req: RegisterRequest) -> Dict[str, Any]:
         "access_token": access_token,
         "refresh_token": refresh_token,
         "is_profile_completed": False,
-        "must_change_password": False
+        "must_change_password": False,
     }

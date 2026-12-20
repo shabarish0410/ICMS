@@ -1,3 +1,7 @@
+# ICMS Edge Functions verify custom FastAPI HS256 JWTs (and/or WebAuthn assertions)
+# rather than Supabase GoTrue JWTs, so Supabase API gateway JWT verification is disabled
+# here and strictly enforced inside each Edge Function via _shared/auth.ts.
+
 [functions.webauthn-auth-options]
 verify_jwt = false
 
@@ -8,4 +12,19 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.webauthn-register-verify]
+verify_jwt = false
+
+[functions.create-session]
+verify_jwt = false
+
+[functions.close-session]
+verify_jwt = false
+
+[functions.get-session]
+verify_jwt = false
+
+[functions.get-attendance-records]
+verify_jwt = false
+
+[functions.mark-attendance]
 verify_jwt = false

@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useTheme } from 'next-themes';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '@/context/AuthContext';
+import { sanitizeUrl } from '@/lib/sanitize';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { notificationsAPI } from '@/services/api';
 import Link from 'next/link';
@@ -324,9 +325,9 @@ export default function TopNav({ onMenuToggle }: { onMenuToggle?: () => void }) 
           >
             {/* Avatar */}
             <div className="w-7 h-7 rounded-full bg-[#2563EB] flex items-center justify-center text-white text-xs font-bold overflow-hidden flex-shrink-0">
-              {(user as any)?.face_image_url ? (
+              {sanitizeUrl((user as any)?.face_image_url, { allowDataImage: true }) ? (
                 <img
-                  src={(user as any).face_image_url}
+                  src={sanitizeUrl((user as any)?.face_image_url, { allowDataImage: true })}
                   alt={user?.full_name}
                   className="w-full h-full object-cover"
                 />

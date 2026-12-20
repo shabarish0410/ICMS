@@ -6,8 +6,11 @@ const config: CapacitorConfig = {
   webDir: 'out',
   server: {
     androidScheme: 'https',
-    allowNavigation: ['*']
-  }
+    allowNavigation: [
+      'icms-topaz.vercel.app',
+      '*.supabase.co',
+    ],
+  },
 };
 
 export default config;

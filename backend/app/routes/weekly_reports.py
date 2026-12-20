@@ -1,8 +1,8 @@
-from fastapi import APIRouter, Depends, Query
-from app.core.security import get_current_user, require_roles
-from app.schemas import WeeklyReportCreate, WeeklyReportReview, WeeklyReportOut, PaginatedResponse
-from app.services import weekly_report_service
 import math
+from fastapi import APIRouter, Depends, Query
+from app.core.security import ADMIN_ROLES, get_current_user, require_roles
+from app.schemas import PaginatedResponse, WeeklyReportCreate, WeeklyReportOut, WeeklyReportReview
+from app.services import weekly_report_service
 
 router = APIRouter(prefix="/api/weekly-reports", tags=["Weekly Reports"])
 
@@ -11,8 +11,8 @@ router = APIRouter(prefix="/api/weekly-reports", tags=["Weekly Reports"])
 def list_reports(
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
-    status: str = Query(""),
-    current_user: dict = Depends(get_current_user)
+    status: str = Query("", max_length=50),
+    current_user: dict = Depends(get_current_user),
 ):
     """List weekly reports. Student: own. Admin: all."""
     result = weekly_report_service.list_reports(page, size, status, current_user)
@@ -33,8 +33,9 @@ def submit_report(req: WeeklyReportCreate, current_user: dict = Depends(get_curr
 
 @router.put("/{report_id}/review", response_model=WeeklyReportOut)
 def review_report(
-    report_id: int, req: WeeklyReportReview,
-    current_user: dict = Depends(require_roles("admin"))
+    report_id: int,
+    req: WeeklyReportReview,
+    current_user: dict = Depends(require_roles(*ADMIN_ROLES)),
 ):
     """Admin reviews a weekly report."""
     return weekly_report_service.review_report(report_id, req, current_user)

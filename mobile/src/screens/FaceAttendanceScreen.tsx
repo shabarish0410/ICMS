@@ -14,7 +14,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const { width: SCREEN_W } = Dimensions.get('window');
-const API_BASE = 'https://spark-innovation.onrender.com/api';
+const API_BASE = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:8000/api';
 
 // ── Liveness steps
 const LIVENESS_STEPS = [
@@ -51,6 +51,9 @@ export default function FaceAttendanceScreen({ navigation }: any) {
 
   const getAuthHeader = useCallback(async () => {
     const token = await AsyncStorage.getItem('access_token');
+    if (!token) {
+      throw new Error('Authentication required. Please log in again.');
+    }
     return { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
   }, []);
 

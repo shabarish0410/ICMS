@@ -16,35 +16,19 @@ export const tokenStorage = {
     if (typeof window === 'undefined') return;
     localStorage.setItem('access_token', access);
     localStorage.setItem('refresh_token', refresh);
-    // Also set a cookie so Next.js middleware (edge runtime) can read auth state
-    document.cookie = `access_token=${access}; path=/; max-age=${COOKIE_MAX_AGE}; SameSite=Lax`;
+    const secureAttr = window.location.protocol === 'https:' ? '; Secure' : '';
+    document.cookie = `access_token=${access}; path=/; max-age=${COOKIE_MAX_AGE}; SameSite=Lax${secureAttr}`;
   },
   clearTokens: () => {
     if (typeof window === 'undefined') return;
     localStorage.removeItem('access_token');
     localStorage.removeItem('refresh_token');
-    // Expire the cookie
-    document.cookie = 'access_token=; path=/; max-age=0; SameSite=Lax';
+    const secureAttr = window.location.protocol === 'https:' ? '; Secure' : '';
+    document.cookie = `access_token=; path=/; max-age=0; SameSite=Lax${secureAttr}`;
   },
 };
 
-// ─── Legacy alias kept for backward compatibility ────────────────────────────
-export const secureStorage = {
-  getItem: async (key: string): Promise<string | null> => {
-    if (typeof window === 'undefined') return null;
-    return localStorage.getItem(key);
-  },
-  setItem: async (key: string, value: string): Promise<void> => {
-    if (typeof window === 'undefined') return;
-    localStorage.setItem(key, value);
-  },
-  removeItem: async (key: string): Promise<void> => {
-    if (typeof window === 'undefined') return;
-    localStorage.removeItem(key);
-  },
-};
-
-// ─── Base URL ────────────────────────────────────────────────────────────────
+// ─── Base URL ─────────────────────────────────────────────────────────────────
 const getBaseURL = (): string => {
   if (typeof window === 'undefined') {
     // SSR context - use direct backend URL
@@ -54,9 +38,12 @@ const getBaseURL = (): string => {
   // Capacitor native app
   const cap = (window as any).Capacitor;
   if (cap) {
-    const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'https://spark-innovation.onrender.com';
+    const apiUrl = process.env.NEXT_PUBLIC_API_URL;
+    if (apiUrl) return apiUrl;
+    const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL;
+    if (backendUrl) return `${backendUrl.replace(/\/+$/, '')}/api`;
     const isAndroid = /android/i.test(navigator.userAgent);
-    return isAndroid ? 'http://10.0.2.2:8000/api' : `${backendUrl}/api`;
+    return isAndroid ? 'http://10.0.2.2:8000/api' : 'http://localhost:8000/api';
   }
 
   // Browser (web)
@@ -71,15 +58,13 @@ const getBaseURL = (): string => {
 const api = axios.create({
   baseURL: getBaseURL(),
   headers: { 'Content-Type': 'application/json' },
-  timeout: 60000, // Increased to 60s to accommodate Render's slow cold starts
+  timeout: 60000,
 });
 
 // ─── Request Interceptor — SYNCHRONOUS token read (no async, no race condition) ─
 api.interceptors.request.use(
   (config) => {
     const token = tokenStorage.getToken();
-    console.log('Request Interceptor - URL:', config.url);
-    console.log('Request Interceptor - Token:', token ? token.substring(0, 15) + '...' : 'null');
     if (token && token !== 'undefined' && token !== 'null') {
       if (config.headers && typeof config.headers.set === 'function') {
         config.headers.set('Authorization', `Bearer ${token}`);
@@ -194,15 +179,14 @@ export const authAPI = {
   requestChangePasswordOtp: () => api.post('/auth/change-password/request-otp'),
   verifyChangePasswordOtp: (otp: string) => api.post('/auth/change-password/verify-otp', { otp }),
   refresh: (refresh_token: string) => api.post('/auth/refresh', { refresh_token }),
-  forgotPassword: (data: { ic_number: string; method: string }) =>
-    api.post('/auth/forgot-password', data),
+  forgotPassword: (data: { ic_number: string; method?: string }) =>
+    api.post('/auth/forgot-password', { ic_number: data.ic_number, method: data.method || 'email' }),
   verifyOtp: (data: { ic_number: string; otp: string; new_password: string }) =>
     api.post('/auth/verify-otp', data),
-  verify2FA: (data: { ic_number: string; otp: string }) => api.post('/auth/verify-2fa', data),
-  logout: () => api.post('/auth/logout'),
+  logout: (refresh_token?: string | null) =>
+    api.post('/auth/logout', refresh_token ? { refresh_token } : {}),
   requestOtp: (mobile: string) => api.post('/auth/register/request-otp', { mobile }),
   register: (data: any) => api.post('/auth/register', data),
-  googleLogin: (idToken: string) => api.post('/auth/google', { id_token: idToken }),
 };
 
 // ─── Dashboard API ───────────────────────────────────────────────────────────
@@ -219,8 +203,6 @@ export const dashboardAPI = {
 // ─── Attendance QR API ───────────────────────────────────────────────────────
 export const attendanceAPI = {
   getSession: (sessionId: string) => api.get(`/attendance/session/${sessionId}`),
-  markAttendance: (data: { session_id: string; ic_number: string; latitude?: number; longitude?: number; device_id?: string }) =>
-    api.post('/attendance/mark', data),
   getRecords: (sessionId: string) => api.get(`/attendance/session/${sessionId}/records`),
   createSession: (data: {
     subject_name: string;
@@ -313,13 +295,8 @@ export const formsAPI = {
   update: (id: number, data: any) => api.put(`/forms/${id}`, data),
   delete: (id: number) => api.delete(`/forms/${id}`),
   submit: (formId: number, data: any) => api.post(`/forms/${formId}/submit`, data),
-  duplicate: (formId: number) => api.post(`/forms/${formId}/duplicate`),
   responses: (formId: number, params?: Record<string, any>) =>
     api.get(`/forms/${formId}/responses`, { params }),
-  reviewResponse: (formId: number, responseId: number, status: string, remarks: string) =>
-    api.put(`/forms/${formId}/responses/${responseId}/review`, null, {
-      params: { status, admin_remarks: remarks },
-    }),
 };
 
 // ─── Weekly Reports API ──────────────────────────────────────────────────────

@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Cpu, IdCard, Lock, Eye, EyeOff, ArrowRight, Loader2, User, Mail, Phone, ShieldCheck, Chrome } from 'lucide-react';
+import { Cpu, IdCard, Lock, Eye, EyeOff, ArrowRight, Loader2, User, Mail, Phone, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 import toast from 'react-hot-toast';
 import { authAPI, tokenStorage } from '@/services/api';
@@ -33,7 +33,6 @@ export default function RegisterPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(0);
-  const [demoOtp, setDemoOtp] = useState<string | null>(null);
 
   const { register, handleSubmit, watch, trigger, formState: { errors } } = useForm<RegisterForm>({
     mode: 'onTouched'
@@ -57,17 +56,10 @@ export default function RegisterPage() {
 
     setIsSubmitting(true);
     try {
-      const res = await authAPI.requestOtp(mobileNumber);
+      await authAPI.requestOtp(mobileNumber);
       toast.success('OTP sent to your mobile number!');
       setStep('otp');
       setResendCooldown(30);
-      
-      // Store demo OTP for mock environment testing helper
-      if (res.data?.demo_otp) {
-        setDemoOtp(res.data.demo_otp);
-      } else {
-        setDemoOtp(null);
-      }
     } catch (err: any) {
       toast.error(err.response?.data?.detail || 'Failed to send OTP');
     } finally {
@@ -88,21 +80,6 @@ export default function RegisterPage() {
       window.location.href = '/complete-profile';
     } catch (err: any) {
       toast.error(err.response?.data?.detail || 'Registration failed');
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleGoogleSignIn = async () => {
-    setIsSubmitting(true);
-    try {
-      // Trigger google sign-in mock auth
-      const res = await authAPI.googleLogin('valid_token_student@spark.edu');
-      tokenStorage.setTokens(res.data.access_token, res.data.refresh_token);
-      toast.success('Signed in with Google!');
-      window.location.href = '/dashboard';
-    } catch (err: any) {
-      toast.error('Google Sign-in failed');
     } finally {
       setIsSubmitting(false);
     }
@@ -341,39 +318,10 @@ export default function RegisterPage() {
                       </button>
                     )}
                   </div>
-
-                  {/* Mock OTP Helper for developer/user convenience */}
-                  {demoOtp && (
-                    <div className="mt-4 p-3 rounded-lg bg-green-50 dark:bg-green-900/15 border border-green-200 dark:border-green-800 text-center">
-                      <p className="text-xs text-green-700 dark:text-green-400">
-                        [Mock Provider Code]: <strong className="text-green-800 dark:text-green-300 font-extrabold text-sm">{demoOtp}</strong>
-                      </p>
-                    </div>
-                  )}
                 </motion.div>
               )}
             </AnimatePresence>
           </form>
-
-          {/* Social Google Login */}
-          <div className="mt-6">
-            <div className="relative flex py-2 items-center">
-              <div className="flex-grow border-t border-dark-200 dark:border-dark-800"></div>
-              <span className="flex-shrink mx-4 text-dark-400 text-xs uppercase">Or sign up with</span>
-              <div className="flex-grow border-t border-dark-200 dark:border-dark-800"></div>
-            </div>
-
-            <motion.button
-              whileHover={{ scale: 1.01 }}
-              whileTap={{ scale: 0.99 }}
-              onClick={handleGoogleSignIn}
-              disabled={isSubmitting}
-              className="mt-4 w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-dark-200 dark:border-dark-800 hover:bg-slate-50 dark:hover:bg-dark-800/40 text-dark-700 dark:text-dark-300 text-sm font-medium transition-colors"
-            >
-              <Chrome className="w-5 h-5 text-red-500" />
-              Sign up with Google
-            </motion.button>
-          </div>
 
           <p className="mt-8 text-center text-sm text-dark-500 dark:text-dark-400">
             Already have an account?{' '}

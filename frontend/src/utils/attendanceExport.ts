@@ -1,10 +1,14 @@
+import type { FileContent, Row, Sheet } from 'write-excel-file/browser';
 import type {
-  DailyAttendanceRow,
-  MonthlyAttendanceRow,
   MonthlyReportResponse,
   DailyReportResponse,
   SubjectAttendanceSummary,
 } from '@/types';
+import {
+  escapeCsvCell,
+  sanitizeFilename,
+  sanitizeSpreadsheetCell,
+} from '@/lib/sanitize';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -19,13 +23,12 @@ function downloadBlob(blob: Blob, filename: string) {
   URL.revokeObjectURL(url);
 }
 
-function sanitize(val: unknown): string {
-  if (val === null || val === undefined) return '';
-  return String(val).replace(/"/g, '""');
+function csvRow(cells: unknown[]): string {
+  return cells.map((c) => `"${escapeCsvCell(c)}"`).join(',');
 }
 
-function csvRow(cells: unknown[]): string {
-  return cells.map((c) => `"${sanitize(c)}"`).join(',');
+function toSafeSheetRows(rows: unknown[][]): Row[] {
+  return rows.map((row) => row.map((cell) => sanitizeSpreadsheetCell(cell)));
 }
 
 const MONTH_NAMES = [
@@ -60,18 +63,20 @@ export function exportDailyReportCSV(
 
   const csv = [header, ...dataRows].join('\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  const section = filters.section ? `_${filters.section}` : '';
-  const subject = filters.subject ? `_${filters.subject}` : '';
-  downloadBlob(blob, `ICMS_Daily_Attendance${section}${subject}_${report.date}.csv`);
+  const section = filters.section ? `_${sanitizeFilename(filters.section)}` : '';
+  const subject = filters.subject ? `_${sanitizeFilename(filters.subject)}` : '';
+  downloadBlob(
+    blob,
+    `${sanitizeFilename(`ICMS_Daily_Attendance${section}${subject}_${report.date}`)}.csv`
+  );
 }
 
 // ─── CSV: Monthly Report ─────────────────────────────────────────────────────
 
 export function exportMonthlyReportCSV(report: MonthlyReportResponse) {
   const { active_dates, rows, month, year, section, subject } = report;
-  const monthName = MONTH_NAMES[month];
+  const monthName = MONTH_NAMES[month] || String(month);
 
-  // Header row: Student | IC Number | Section | 01-Aug | 02-Aug | ... | Present | Absent | % 
   const dateHeaders = active_dates.map((d) => {
     const [y, m, day] = d.split('-');
     const dt = new Date(Number(y), Number(m) - 1, Number(day));
@@ -107,22 +112,24 @@ export function exportMonthlyReportCSV(report: MonthlyReportResponse) {
 
   const csv = [header, ...dataRows].join('\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  const sec = section ? `_${section}` : '';
-  const sub = subject ? `_${subject}` : '';
-  downloadBlob(blob, `ICMS_Attendance${sec}${sub}_${monthName}_${year}.csv`);
+  const sec = section ? `_${sanitizeFilename(section)}` : '';
+  const sub = subject ? `_${sanitizeFilename(subject)}` : '';
+  downloadBlob(
+    blob,
+    `${sanitizeFilename(`ICMS_Attendance${sec}${sub}_${monthName}_${year}`)}.csv`
+  );
 }
 
-// ─── Excel: Monthly Report ────────────────────────────────────────────────────
+// ─── Excel: Monthly Report ───────────────────────────────────────────────────
 
 export async function exportMonthlyReportExcel(
   report: MonthlyReportResponse,
   subjects: SubjectAttendanceSummary[]
 ) {
-  const XLSX = await import('xlsx');
+  const writeXlsxFile = (await import('write-excel-file/browser')).default;
   const { active_dates, rows, month, year, section, subject, summary, sessions_by_date } = report;
-  const monthName = MONTH_NAMES[month];
+  const monthName = MONTH_NAMES[month] || String(month);
 
-  // ── Sheet 1: Monthly Attendance Matrix ────────────────────────────────────
   const dateHeaders = active_dates.map((d) => {
     const [y, m, day] = d.split('-');
     const dt = new Date(Number(y), Number(m) - 1, Number(day));
@@ -155,10 +162,7 @@ export async function exportMonthlyReportExcel(
     ];
   });
 
-  const matrixData = [matrixHeader, ...matrixRows];
-
-  // ── Sheet 2: Summary ──────────────────────────────────────────────────────
-  const summaryData = [
+  const summaryData: unknown[][] = [
     ['Report', `${monthName} ${year} Attendance Report`],
     ['Section', section || 'All'],
     ['Subject', subject || 'All'],
@@ -179,7 +183,6 @@ export async function exportMonthlyReportExcel(
     ]),
   ];
 
-  // ── Sheet 3: Session Details ──────────────────────────────────────────────
   const sessionRows: unknown[][] = [
     ['Date', 'Subject', 'Section', 'Session ID', 'Student Name', 'IC Number', 'Status', 'Present Time (IST)'],
   ];
@@ -209,37 +212,29 @@ export async function exportMonthlyReportExcel(
     }
   }
 
-  // ── Subject Summary Sheet ─────────────────────────────────────────────────
-  const subjectData = [
+  const subjectData: unknown[][] = [
     ['Subject', 'Present', 'Absent', 'Total Sessions', 'Attendance %'],
     ...subjects.map((s) => [s.subject, s.present, s.absent, s.total, `${s.percentage.toFixed(2)}%`]),
   ];
 
-  // ── Build workbook ────────────────────────────────────────────────────────
-  const wb = XLSX.utils.book_new();
+  const sheets: Sheet<FileContent>[] = [
+    { sheet: 'Monthly Attendance', data: toSafeSheetRows([matrixHeader, ...matrixRows]) },
+    { sheet: 'Summary', data: toSafeSheetRows(summaryData) },
+    { sheet: 'Session Details', data: toSafeSheetRows(sessionRows) },
+    { sheet: 'Subject Summary', data: toSafeSheetRows(subjectData) },
+  ];
 
-  const ws1 = XLSX.utils.aoa_to_sheet(matrixData);
-  XLSX.utils.book_append_sheet(wb, ws1, 'Monthly Attendance');
-
-  const ws2 = XLSX.utils.aoa_to_sheet(summaryData);
-  XLSX.utils.book_append_sheet(wb, ws2, 'Summary');
-
-  const ws3 = XLSX.utils.aoa_to_sheet(sessionRows);
-  XLSX.utils.book_append_sheet(wb, ws3, 'Session Details');
-
-  const ws4 = XLSX.utils.aoa_to_sheet(subjectData);
-  XLSX.utils.book_append_sheet(wb, ws4, 'Subject Summary');
-
-  const sec = section ? `_${section}` : '';
-  const sub = subject ? `_${subject}` : '';
-  const filename = `ICMS_Attendance${sec}${sub}_${monthName}_${year}.xlsx`;
-  XLSX.writeFile(wb, filename);
+  const sec = section ? `_${sanitizeFilename(section)}` : '';
+  const sub = subject ? `_${sanitizeFilename(subject)}` : '';
+  const filename = `${sanitizeFilename(`ICMS_Attendance${sec}${sub}_${monthName}_${year}`)}.xlsx`;
+  const blob = await writeXlsxFile(sheets).toBlob();
+  downloadBlob(blob, filename);
 }
 
-// ─── Excel: Daily Report ──────────────────────────────────────────────────────
+// ─── Excel: Daily Report ─────────────────────────────────────────────────────
 
 export async function exportDailyReportExcel(report: DailyReportResponse) {
-  const XLSX = await import('xlsx');
+  const writeXlsxFile = (await import('write-excel-file/browser')).default;
 
   const header = [
     'Student ID', 'IC Number', 'Student Name', 'Section', 'Subject',
@@ -258,9 +253,8 @@ export async function exportDailyReportExcel(report: DailyReportResponse) {
     row.present_time || '--',
   ]);
 
-  const wb = XLSX.utils.book_new();
-  const ws = XLSX.utils.aoa_to_sheet([header, ...dataRows]);
-  XLSX.utils.book_append_sheet(wb, ws, 'Daily Attendance');
-
-  XLSX.writeFile(wb, `ICMS_Daily_Attendance_${report.date}.xlsx`);
+  const blob = await writeXlsxFile(toSafeSheetRows([header, ...dataRows]), {
+    sheet: 'Daily Attendance',
+  }).toBlob();
+  downloadBlob(blob, `${sanitizeFilename(`ICMS_Daily_Attendance_${report.date}`)}.xlsx`);
 }

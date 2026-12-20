@@ -1,34 +1,50 @@
-from fastapi import APIRouter, HTTPException, Depends, Query
-from pydantic import BaseModel
-from typing import Optional, List
-from datetime import datetime, timezone, date
+import calendar
+from datetime import datetime, timezone
+import math
+from typing import Optional
+import uuid
 from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field, field_validator
+
+from app.core.sanitization import escape_postgrest_like, sanitize_text
+from app.core.security import ADMIN_ROLES, STAFF_ROLES, get_current_user, get_role_name
 from app.core.supabase import get_supabase
-from app.core.security import get_current_user
 
 router = APIRouter(prefix="/api/attendance", tags=["Attendance"])
 
 IST = ZoneInfo("Asia/Kolkata")
 
-# ─── Helpers ─────────────────────────────────────────────────────────────────
-
-def get_role_name(user: dict) -> str:
-    role_info = user.get("role")
-    if isinstance(role_info, list) and len(role_info) > 0:
-        return role_info[0].get("name", "")
-    if isinstance(role_info, dict):
-        return role_info.get("name", "")
-    return ""
-
 
 def require_admin_or_faculty(user: dict):
     role = get_role_name(user)
-    if role not in ("admin", "faculty"):
+    if role not in STAFF_ROLES:
         raise HTTPException(status_code=403, detail="Admin or Faculty access required.")
 
 
+def _validate_uuid(value: str, label: str = "ID") -> str:
+    try:
+        return str(uuid.UUID(str(value).strip()))
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"Invalid {label} format.")
+
+
+def _haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    earth_radius_m = 6371e3
+    phi1 = math.radians(lat1)
+    phi2 = math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlambda = math.radians(lon2 - lon1)
+    a = (
+        math.sin(dphi / 2) ** 2
+        + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
+    )
+    return earth_radius_m * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
 def get_student_id_from_user(user: dict, supabase) -> int:
-    """Derives student_id from the authenticated ICMS JWT user. Never trusts client input."""
+    """Derives student_id from the authenticated ICMS JWT user."""
     user_id = user.get("id")
     res = supabase.table("students").select("id").eq("user_id", user_id).execute()
     if not res.data:
@@ -37,62 +53,60 @@ def get_student_id_from_user(user: dict, supabase) -> int:
 
 
 def to_ist(ts_str: Optional[str]) -> Optional[str]:
-    """Convert UTC ISO string to IST display string: 09:42:18 AM"""
     if not ts_str:
         return None
     try:
         dt = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
-        dt_ist = dt.astimezone(IST)
-        return dt_ist.strftime("%I:%M:%S %p")
+        return dt.astimezone(IST).strftime("%I:%M:%S %p")
     except Exception:
         return ts_str
 
 
 def to_ist_datetime(ts_str: Optional[str]) -> Optional[str]:
-    """Convert UTC ISO string to full IST datetime: 10-Aug-2026 09:42:18 AM"""
     if not ts_str:
         return None
     try:
         dt = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
-        dt_ist = dt.astimezone(IST)
-        return dt_ist.strftime("%d-%b-%Y %I:%M:%S %p")
+        return dt.astimezone(IST).strftime("%d-%b-%Y %I:%M:%S %p")
     except Exception:
         return ts_str
 
 
 def session_date_ist(created_at_str: str) -> str:
-    """Returns the session date (YYYY-MM-DD) in Asia/Kolkata."""
     dt = datetime.fromisoformat(created_at_str.replace("Z", "+00:00"))
     return dt.astimezone(IST).strftime("%Y-%m-%d")
 
 
 def session_date_display(created_at_str: str) -> str:
-    """Returns the session date as dd-Mon-YYYY in IST."""
     dt = datetime.fromisoformat(created_at_str.replace("Z", "+00:00"))
     return dt.astimezone(IST).strftime("%d-%b-%Y")
 
 
-# ─── Mark Attendance ─────────────────────────────────────────────────────────
+# ─── Session Info & Mark Attendance ───────────────────────────────────────────
 
 class MarkAttendanceRequest(BaseModel):
     session_id: str
-    ic_number: str
-    latitude: Optional[float] = None
-    longitude: Optional[float] = None
-    device_id: Optional[str] = None
+    ic_number: Optional[str] = Field(None, max_length=32)
+    latitude: Optional[float] = Field(None, ge=-90.0, le=90.0)
+    longitude: Optional[float] = Field(None, ge=-180.0, le=180.0)
+    device_id: Optional[str] = Field(None, max_length=128)
 
 
 @router.get("/session/{session_id}")
 def get_session(session_id: str):
-    """Public endpoint — no auth required so mobile can fetch session info."""
+    """Public session metadata for QR scan UI (omits teacher GPS coordinates)."""
+    valid_session_id = _validate_uuid(session_id, "session_id")
     supabase = get_supabase()
-    res = supabase.table("attendance_sessions").select("*").eq("id", session_id).execute()
+    res = (
+        supabase.table("attendance_sessions")
+        .select("id, subject_name, section, is_active, created_at, expires_at, gps_radius")
+        .eq("id", valid_session_id)
+        .execute()
+    )
     if not res.data:
         raise HTTPException(status_code=404, detail="Session not found. Please scan a valid QR code.")
 
     session_data = res.data[0]
-
-    # Auto-mark expired sessions
     expires_at = datetime.fromisoformat(session_data["expires_at"].replace("Z", "+00:00"))
     if datetime.now(timezone.utc) > expires_at:
         session_data["is_active"] = False
@@ -101,12 +115,19 @@ def get_session(session_id: str):
 
 
 @router.post("/mark")
-def mark_attendance(req: MarkAttendanceRequest):
-    """Public endpoint — no auth required so mobile can submit attendance."""
+def mark_attendance(
+    req: MarkAttendanceRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """Authenticated endpoint: marks attendance strictly for the authenticated student."""
+    if get_role_name(current_user) != "student":
+        raise HTTPException(status_code=403, detail="Only students can mark attendance.")
+
+    valid_session_id = _validate_uuid(req.session_id, "session_id")
     supabase = get_supabase()
 
-    # ── 1. Verify session ────────────────────────────────────────────────────
-    session_res = supabase.table("attendance_sessions").select("*").eq("id", req.session_id).execute()
+    # 1. Verify session
+    session_res = supabase.table("attendance_sessions").select("*").eq("id", valid_session_id).execute()
     if not session_res.data:
         raise HTTPException(status_code=404, detail="Invalid session. Please scan the QR code again.")
 
@@ -118,66 +139,49 @@ def mark_attendance(req: MarkAttendanceRequest):
     if datetime.now(timezone.utc) > expires_at:
         raise HTTPException(status_code=400, detail="This attendance session has expired.")
 
-    # ── 2. Find user by IC number ────────────────────────────────────────────
-    ic = req.ic_number.strip().upper()
+    # 2. Enforce GPS radius when configured on the session
+    gps_radius = session_data.get("gps_radius")
+    sess_lat = session_data.get("gps_latitude")
+    sess_lng = session_data.get("gps_longitude")
+    if gps_radius is not None and sess_lat is not None and sess_lng is not None:
+        if (
+            req.latitude is None
+            or req.longitude is None
+            or not math.isfinite(req.latitude)
+            or not math.isfinite(req.longitude)
+        ):
+            raise HTTPException(status_code=400, detail="GPS location is required for this session.")
+        distance = _haversine_meters(req.latitude, req.longitude, float(sess_lat), float(sess_lng))
+        if distance > float(gps_radius):
+            raise HTTPException(status_code=403, detail="You are outside the allowed attendance radius.")
 
-    user_res = supabase.table("users").select("id, full_name, ic_number").eq("ic_number", ic).execute()
+    # 3. Verify IC ownership against authenticated user
+    user_ic = (current_user.get("ic_number") or "").strip().upper()
+    if req.ic_number and req.ic_number.strip().upper() != user_ic:
+        raise HTTPException(status_code=403, detail="IC Number does not match your authenticated account.")
 
-    if not user_res.data:
-        ic_clean = ic.replace("-", "").replace(" ", "")
-        all_users = supabase.table("users").select("id, full_name, ic_number").execute()
+    student_id = get_student_id_from_user(current_user, supabase)
+    student_name = current_user.get("full_name", "Student")
 
-        matched = []
-        for u in (all_users.data or []):
-            u_ic = (u.get("ic_number") or "").replace("-", "").replace(" ", "").upper()
-            u_name = (u.get("full_name") or "").strip().upper()
-            if u_ic == ic_clean or u_name == ic:
-                matched.append(u)
-
-        if matched:
-            user_res_data = matched
-        else:
-            raise HTTPException(
-                status_code=404,
-                detail=f"No student found with IC Number or Name '{ic}'. Please check your input and try again.",
-            )
-    else:
-        user_res_data = user_res.data
-
-    user = user_res_data[0]
-    user_id = user["id"]
-    student_name = user.get("full_name", "Unknown")
-
-    # ── 3. Find student record ───────────────────────────────────────────────
-    student_res = supabase.table("students").select("id").eq("user_id", user_id).execute()
-    if not student_res.data:
-        raise HTTPException(
-            status_code=404,
-            detail="Student profile not found. Please contact your administrator.",
-        )
-
-    student = student_res.data[0]
-    student_id = student["id"]
-
-    # ── 4. Check for duplicate ───────────────────────────────────────────────
+    # 4. Check for duplicate
     dup_res = (
         supabase.table("attendance_records")
         .select("id")
-        .eq("session_id", req.session_id)
+        .eq("session_id", valid_session_id)
         .eq("student_id", student_id)
         .execute()
     )
     if dup_res.data:
         raise HTTPException(status_code=400, detail="Attendance already marked for this session.")
 
-    # ── 5. Insert attendance record ──────────────────────────────────────────
+    # 5. Insert attendance record
     now_iso = datetime.now(timezone.utc).isoformat()
     supabase.table("attendance_records").insert(
         {
-            "session_id": req.session_id,
+            "session_id": valid_session_id,
             "student_id": student_id,
             "student_name": student_name,
-            "student_identifier": ic,
+            "student_identifier": user_ic,
             "marked_at": now_iso,
             "latitude": req.latitude,
             "longitude": req.longitude,
@@ -192,13 +196,21 @@ def mark_attendance(req: MarkAttendanceRequest):
 
 @router.get("/session/{session_id}/records")
 def get_attendance_records(session_id: str, current_user: dict = Depends(get_current_user)):
-    """Fetch all attendance records for a session (Admin only)."""
+    """Fetch all attendance records for a session (Admin/Faculty only)."""
     require_admin_or_faculty(current_user)
+    valid_session_id = _validate_uuid(session_id, "session_id")
     supabase = get_supabase()
+
+    sess_res = supabase.table("attendance_sessions").select("faculty_id").eq("id", valid_session_id).execute()
+    if not sess_res.data:
+        raise HTTPException(status_code=404, detail="Session not found.")
+    if get_role_name(current_user) not in ADMIN_ROLES and sess_res.data[0].get("faculty_id") != current_user["id"]:
+        raise HTTPException(status_code=403, detail="Access denied for this session.")
+
     res = (
         supabase.table("attendance_records")
         .select("*")
-        .eq("session_id", session_id)
+        .eq("session_id", valid_session_id)
         .order("marked_at", desc=True)
         .execute()
     )
@@ -208,12 +220,20 @@ def get_attendance_records(session_id: str, current_user: dict = Depends(get_cur
 # ─── Create Session ───────────────────────────────────────────────────────────
 
 class CreateSessionRequest(BaseModel):
-    subject_name: str
-    section: str
-    duration_minutes: int
-    gps_latitude: Optional[float] = None
-    gps_longitude: Optional[float] = None
-    gps_radius: Optional[int] = None
+    subject_name: str = Field(..., min_length=1, max_length=120)
+    section: str = Field(..., min_length=1, max_length=60)
+    duration_minutes: int = Field(..., ge=1, le=720)
+    gps_latitude: Optional[float] = Field(None, ge=-90.0, le=90.0)
+    gps_longitude: Optional[float] = Field(None, ge=-180.0, le=180.0)
+    gps_radius: Optional[int] = Field(None, ge=10, le=10000)
+
+    @field_validator("subject_name", "section")
+    @classmethod
+    def check_text(cls, v: str) -> str:
+        res = sanitize_text(v, max_length=120, allow_newlines=False)
+        if not res:
+            raise ValueError("Field cannot be empty")
+        return res
 
 
 @router.post("/session/create")
@@ -223,9 +243,7 @@ def create_session(req: CreateSessionRequest, current_user: dict = Depends(get_c
     supabase = get_supabase()
 
     now_ts = datetime.now(timezone.utc).timestamp()
-    expires_at = datetime.fromtimestamp(
-        now_ts + (req.duration_minutes * 60), timezone.utc
-    ).isoformat()
+    expires_at = datetime.fromtimestamp(now_ts + (req.duration_minutes * 60), timezone.utc).isoformat()
 
     data = {
         "faculty_id": current_user["id"],
@@ -249,19 +267,18 @@ def create_session(req: CreateSessionRequest, current_user: dict = Depends(get_c
 
 @router.post("/session/{session_id}/close")
 def close_session(session_id: str, current_user: dict = Depends(get_current_user)):
-    """Close an active attendance session (Admin/Faculty only)."""
+    """Close an active attendance session (Admin/Session Owner only)."""
     require_admin_or_faculty(current_user)
+    valid_session_id = _validate_uuid(session_id, "session_id")
     supabase = get_supabase()
 
-    res = (
-        supabase.table("attendance_sessions")
-        .update({"is_active": False})
-        .eq("id", session_id)
-        .execute()
-    )
-    if not res.data:
+    sess_res = supabase.table("attendance_sessions").select("faculty_id").eq("id", valid_session_id).execute()
+    if not sess_res.data:
         raise HTTPException(status_code=404, detail="Session not found.")
+    if get_role_name(current_user) not in ADMIN_ROLES and sess_res.data[0].get("faculty_id") != current_user["id"]:
+        raise HTTPException(status_code=403, detail="Only admins or the session creator may close this session.")
 
+    supabase.table("attendance_sessions").update({"is_active": False}).eq("id", valid_session_id).execute()
     return {"success": True}
 
 
@@ -269,12 +286,11 @@ def close_session(session_id: str, current_user: dict = Depends(get_current_user
 
 @router.get("/report/sessions")
 def list_sessions(
-    date: Optional[str] = Query(None, description="Filter by date YYYY-MM-DD (IST)"),
-    section: Optional[str] = Query(None),
-    subject: Optional[str] = Query(None),
+    date: Optional[str] = Query(None, max_length=16, description="Filter by date YYYY-MM-DD (IST)"),
+    section: Optional[str] = Query(None, max_length=60),
+    subject: Optional[str] = Query(None, max_length=120),
     current_user: dict = Depends(get_current_user),
 ):
-    """List attendance sessions with filters. Admin/Faculty only."""
     require_admin_or_faculty(current_user)
     supabase = get_supabase()
 
@@ -285,17 +301,17 @@ def list_sessions(
     if section:
         query = query.eq("section", section)
     if subject:
-        query = query.ilike("subject_name", f"%{subject}%")
+        safe_subject = escape_postgrest_like(subject)
+        if safe_subject:
+            query = query.ilike("subject_name", f"%{safe_subject}%")
 
     query = query.order("created_at", desc=True)
     res = query.execute()
     sessions = res.data or []
 
-    # Filter by date in IST if provided
     if date:
         sessions = [s for s in sessions if session_date_ist(s["created_at"]) == date]
 
-    # Enrich each session with record count
     result = []
     for s in sessions:
         count_res = (
@@ -316,32 +332,26 @@ def list_sessions(
 
 @router.get("/report/daily")
 def daily_attendance_report(
-    date: str = Query(..., description="Date in YYYY-MM-DD (IST)"),
-    section: Optional[str] = Query(None),
-    subject: Optional[str] = Query(None),
+    date: str = Query(..., max_length=16, description="Date in YYYY-MM-DD (IST)"),
+    section: Optional[str] = Query(None, max_length=60),
+    subject: Optional[str] = Query(None, max_length=120),
     current_user: dict = Depends(get_current_user),
 ):
-    """
-    Daily attendance report: for each applicable session on the given IST date,
-    derive PRESENT / ABSENT for every expected student.
-    Admin/Faculty only.
-    """
     require_admin_or_faculty(current_user)
     supabase = get_supabase()
 
-    # 1. Fetch all sessions (we'll filter by IST date in Python)
     session_query = supabase.table("attendance_sessions").select(
         "id, subject_name, section, faculty_id, created_at, expires_at"
     )
     if section:
         session_query = session_query.eq("section", section)
     if subject:
-        session_query = session_query.ilike("subject_name", f"%{subject}%")
+        safe_subject = escape_postgrest_like(subject)
+        if safe_subject:
+            session_query = session_query.ilike("subject_name", f"%{safe_subject}%")
 
     session_res = session_query.execute()
     all_sessions = session_res.data or []
-
-    # Filter sessions that occurred on the selected IST date
     day_sessions = [s for s in all_sessions if session_date_ist(s["created_at"]) == date]
 
     if not day_sessions:
@@ -356,9 +366,7 @@ def daily_attendance_report(
         sess_section = sess.get("section") or ""
         sess_subject = sess.get("subject_name", "")
 
-        # 2. Determine expected students for this session
         if not sess_section.strip():
-            # No section → only show actual records
             rec_res = (
                 supabase.table("attendance_records")
                 .select("student_id, student_name, student_identifier, marked_at")
@@ -367,23 +375,24 @@ def daily_attendance_report(
             )
             for rec in (rec_res.data or []):
                 total_present += 1
-                rows.append({
-                    "session_id": sess_id,
-                    "subject_name": sess_subject,
-                    "section": sess_section or "Not specified",
-                    "date": date,
-                    "date_display": session_date_display(sess["created_at"]),
-                    "student_id": rec["student_id"],
-                    "student_name": rec["student_name"],
-                    "ic_number": rec["student_identifier"],
-                    "status": "PRESENT",
-                    "marked_at": rec["marked_at"],
-                    "present_time": to_ist(rec["marked_at"]),
-                    "present_time_full": to_ist_datetime(rec["marked_at"]),
-                })
+                rows.append(
+                    {
+                        "session_id": sess_id,
+                        "subject_name": sess_subject,
+                        "section": sess_section or "Not specified",
+                        "date": date,
+                        "date_display": session_date_display(sess["created_at"]),
+                        "student_id": rec["student_id"],
+                        "student_name": rec["student_name"],
+                        "ic_number": rec["student_identifier"],
+                        "status": "PRESENT",
+                        "marked_at": rec["marked_at"],
+                        "present_time": to_ist(rec["marked_at"]),
+                        "present_time_full": to_ist_datetime(rec["marked_at"]),
+                    }
+                )
             continue
 
-        # 3. Fetch expected students via section
         students_res = (
             supabase.table("students")
             .select("id, user_id, section, users!inner(id, full_name, ic_number)")
@@ -392,7 +401,6 @@ def daily_attendance_report(
         )
         expected_students = students_res.data or []
 
-        # 4. Fetch attendance records for this session
         rec_res = (
             supabase.table("attendance_records")
             .select("student_id, marked_at")
@@ -401,7 +409,6 @@ def daily_attendance_report(
         )
         present_map = {r["student_id"]: r["marked_at"] for r in (rec_res.data or [])}
 
-        # 5. Build rows
         for stu in expected_students:
             user_info = stu.get("users") or {}
             if isinstance(user_info, list):
@@ -420,22 +427,23 @@ def daily_attendance_report(
                 present_time_full = None
                 total_absent += 1
 
-            rows.append({
-                "session_id": sess_id,
-                "subject_name": sess_subject,
-                "section": sess_section,
-                "date": date,
-                "date_display": session_date_display(sess["created_at"]),
-                "student_id": stu_id,
-                "student_name": user_info.get("full_name", "Unknown"),
-                "ic_number": user_info.get("ic_number", ""),
-                "status": status,
-                "marked_at": marked_at,
-                "present_time": present_time,
-                "present_time_full": present_time_full,
-            })
+            rows.append(
+                {
+                    "session_id": sess_id,
+                    "subject_name": sess_subject,
+                    "section": sess_section,
+                    "date": date,
+                    "date_display": session_date_display(sess["created_at"]),
+                    "student_id": stu_id,
+                    "student_name": user_info.get("full_name", "Unknown"),
+                    "ic_number": user_info.get("ic_number", ""),
+                    "status": status,
+                    "marked_at": marked_at,
+                    "present_time": present_time,
+                    "present_time_full": present_time_full,
+                }
+            )
 
-    # Sort: PRESENT first, then ABSENT, by name
     rows.sort(key=lambda r: (r["status"] != "PRESENT", r.get("student_name", "")))
 
     return {
@@ -461,26 +469,14 @@ def daily_attendance_report(
 def monthly_attendance_report(
     month: int = Query(..., ge=1, le=12),
     year: int = Query(..., ge=2020, le=2100),
-    section: Optional[str] = Query(None),
-    subject: Optional[str] = Query(None),
+    section: Optional[str] = Query(None, max_length=60),
+    subject: Optional[str] = Query(None, max_length=120),
     current_user: dict = Depends(get_current_user),
 ):
-    """
-    Monthly attendance matrix report.
-    Returns student rows with day-by-day P/A/-- status.
-    Admin/Faculty only.
-    """
     require_admin_or_faculty(current_user)
     supabase = get_supabase()
 
-    # 1. Fetch all sessions in this month/year
-    import calendar
     days_in_month = calendar.monthrange(year, month)[1]
-    month_start_ist = f"{year:04d}-{month:02d}-01"
-    month_end_ist = f"{year:04d}-{month:02d}-{days_in_month:02d}"
-
-    # Fetch sessions from the entire month range with a buffer for timezone offset
-    # We fetch a wider range and filter by IST date
     start_utc = f"{year:04d}-{month:02d}-01T00:00:00+05:30"
     end_utc = f"{year:04d}-{month:02d}-{days_in_month:02d}T23:59:59+05:30"
 
@@ -493,47 +489,33 @@ def monthly_attendance_report(
     if section:
         session_query = session_query.eq("section", section)
     if subject:
-        session_query = session_query.ilike("subject_name", f"%{subject}%")
+        safe_subject = escape_postgrest_like(subject)
+        if safe_subject:
+            session_query = session_query.ilike("subject_name", f"%{safe_subject}%")
 
     session_res = session_query.execute()
     all_sessions = session_res.data or []
 
-    # Group sessions by IST date
     sessions_by_date: dict[str, list] = {}
     for s in all_sessions:
         d = session_date_ist(s["created_at"])
-        if d not in sessions_by_date:
-            sessions_by_date[d] = []
-        sessions_by_date[d].append(s)
+        sessions_by_date.setdefault(d, []).append(s)
 
-    # The active dates (dates where at least one applicable session existed)
     active_dates = sorted(sessions_by_date.keys())
-
-    # 2. Build per-session expected student sets and presence maps
-    # Collect all unique expected students
-    all_student_ids: set = set()
-    section_students: dict[str, list] = {}  # section -> [student records]
-
-    # Gather sessions with sections to find expected students
-    sections_needed = set(s.get("section") for s in all_sessions if s.get("section"))
+    section_students: dict[str, list] = {}
+    sections_needed = {s.get("section") for s in all_sessions if s.get("section")}
     for sec in sections_needed:
-        if sec not in section_students:
-            stu_res = (
-                supabase.table("students")
-                .select("id, user_id, section, users!inner(id, full_name, ic_number)")
-                .eq("section", sec)
-                .execute()
-            )
-            section_students[sec] = stu_res.data or []
-            for stu in section_students[sec]:
-                all_student_ids.add(stu["id"])
+        stu_res = (
+            supabase.table("students")
+            .select("id, user_id, section, users!inner(id, full_name, ic_number)")
+            .eq("section", sec)
+            .execute()
+        )
+        section_students[sec] = stu_res.data or []
 
-    # 3. Fetch all attendance records for relevant sessions
     session_ids = [s["id"] for s in all_sessions]
-    presence_map: dict = {}  # (session_id, student_id) -> marked_at
-
+    presence_map: dict = {}
     if session_ids:
-        # Supabase in_ filter
         rec_res = (
             supabase.table("attendance_records")
             .select("session_id, student_id, marked_at")
@@ -543,9 +525,8 @@ def monthly_attendance_report(
         for r in (rec_res.data or []):
             presence_map[(r["session_id"], r["student_id"])] = r["marked_at"]
 
-    # 4. Build student index
     student_index: dict[int, dict] = {}
-    for sec, students in section_students.items():
+    for students in section_students.values():
         for stu in students:
             if stu["id"] not in student_index:
                 user_info = stu.get("users") or {}
@@ -558,7 +539,6 @@ def monthly_attendance_report(
                     "section": stu.get("section", ""),
                 }
 
-    # 5. Build student rows for matrix
     rows = []
     for stu_id, stu_info in student_index.items():
         stu_section = stu_info["section"]
@@ -569,37 +549,37 @@ def monthly_attendance_report(
 
         for d in active_dates:
             day_sessions = sessions_by_date[d]
-            # Only sessions applicable to this student's section
             applicable = [s for s in day_sessions if s.get("section") == stu_section]
-
             if not applicable:
                 day_cells[d] = {"status": "NO_SESSION", "sessions": []}
                 continue
 
-            # For each applicable session on this date, check presence
             session_cells = []
             for sess in applicable:
                 applicable_sessions += 1
                 if (sess["id"], stu_id) in presence_map:
                     present_count += 1
-                    session_cells.append({
-                        "session_id": sess["id"],
-                        "subject": sess.get("subject_name", ""),
-                        "status": "PRESENT",
-                        "marked_at": presence_map[(sess["id"], stu_id)],
-                        "present_time": to_ist(presence_map[(sess["id"], stu_id)]),
-                    })
+                    session_cells.append(
+                        {
+                            "session_id": sess["id"],
+                            "subject": sess.get("subject_name", ""),
+                            "status": "PRESENT",
+                            "marked_at": presence_map[(sess["id"], stu_id)],
+                            "present_time": to_ist(presence_map[(sess["id"], stu_id)]),
+                        }
+                    )
                 else:
                     absent_count += 1
-                    session_cells.append({
-                        "session_id": sess["id"],
-                        "subject": sess.get("subject_name", ""),
-                        "status": "ABSENT",
-                        "marked_at": None,
-                        "present_time": None,
-                    })
+                    session_cells.append(
+                        {
+                            "session_id": sess["id"],
+                            "subject": sess.get("subject_name", ""),
+                            "status": "ABSENT",
+                            "marked_at": None,
+                            "present_time": None,
+                        }
+                    )
 
-            # Summary status for the day cell
             if all(c["status"] == "PRESENT" for c in session_cells):
                 day_status = "PRESENT"
             elif any(c["status"] == "PRESENT" for c in session_cells):
@@ -607,7 +587,6 @@ def monthly_attendance_report(
             else:
                 day_status = "ABSENT"
 
-            # Primary time: first PRESENT record
             primary_time = next(
                 (c["present_time"] for c in session_cells if c["status"] == "PRESENT"), None
             )
@@ -618,17 +597,17 @@ def monthly_attendance_report(
             }
 
         percentage = round(present_count / applicable_sessions * 100, 2) if applicable_sessions > 0 else 0.0
+        rows.append(
+            {
+                **stu_info,
+                "days": day_cells,
+                "present": present_count,
+                "absent": absent_count,
+                "applicable_sessions": applicable_sessions,
+                "percentage": percentage,
+            }
+        )
 
-        rows.append({
-            **stu_info,
-            "days": day_cells,
-            "present": present_count,
-            "absent": absent_count,
-            "applicable_sessions": applicable_sessions,
-            "percentage": percentage,
-        })
-
-    # Sort by student name
     rows.sort(key=lambda r: r.get("student_name", ""))
 
     return {
@@ -639,11 +618,7 @@ def monthly_attendance_report(
         "active_dates": active_dates,
         "sessions_by_date": {
             d: [
-                {
-                    "id": s["id"],
-                    "subject_name": s.get("subject_name"),
-                    "section": s.get("section"),
-                }
+                {"id": s["id"], "subject_name": s.get("subject_name"), "section": s.get("section")}
                 for s in sessions_by_date[d]
             ]
             for d in active_dates
@@ -654,9 +629,7 @@ def monthly_attendance_report(
             "total_sessions": len(session_ids),
             "total_present": sum(r["present"] for r in rows),
             "total_absent": sum(r["absent"] for r in rows),
-            "avg_percentage": round(
-                sum(r["percentage"] for r in rows) / len(rows), 2
-            ) if rows else 0.0,
+            "avg_percentage": round(sum(r["percentage"] for r in rows) / len(rows), 2) if rows else 0.0,
         },
     }
 
@@ -667,14 +640,12 @@ def monthly_attendance_report(
 def subject_attendance_summary(
     month: int = Query(..., ge=1, le=12),
     year: int = Query(..., ge=2020, le=2100),
-    section: Optional[str] = Query(None),
+    section: Optional[str] = Query(None, max_length=60),
     current_user: dict = Depends(get_current_user),
 ):
-    """Subject-wise attendance summary for admin."""
     require_admin_or_faculty(current_user)
     supabase = get_supabase()
 
-    import calendar
     days_in_month = calendar.monthrange(year, month)[1]
     start_utc = f"{year:04d}-{month:02d}-01T00:00:00+05:30"
     end_utc = f"{year:04d}-{month:02d}-{days_in_month:02d}T23:59:59+05:30"
@@ -706,20 +677,12 @@ def subject_attendance_summary(
         sess_ids = info["sessions"]
         sections_for_subj = info["sections"]
 
-        # Expected students across all applicable sections
         total_expected = 0
         for sec in sections_for_subj:
-            stu_res = (
-                supabase.table("students")
-                .select("id", count="exact")
-                .eq("section", sec)
-                .execute()
-            )
-            total_expected += (stu_res.count or 0)
+            stu_res = supabase.table("students").select("id", count="exact").eq("section", sec).execute()
+            total_expected += stu_res.count or 0
 
         applicable_slots = total_expected * len(sess_ids)
-
-        # Count present records
         if sess_ids:
             rec_res = (
                 supabase.table("attendance_records")
@@ -734,14 +697,16 @@ def subject_attendance_summary(
         absent_count = max(0, applicable_slots - present_count)
         percentage = round(present_count / applicable_slots * 100, 2) if applicable_slots > 0 else 0.0
 
-        result.append({
-            "subject": subj,
-            "sessions": len(sess_ids),
-            "present": present_count,
-            "absent": absent_count,
-            "applicable_slots": applicable_slots,
-            "percentage": percentage,
-        })
+        result.append(
+            {
+                "subject": subj,
+                "sessions": len(sess_ids),
+                "present": present_count,
+                "absent": absent_count,
+                "applicable_slots": applicable_slots,
+                "percentage": percentage,
+            }
+        )
 
     result.sort(key=lambda r: r["subject"])
     return result
@@ -753,20 +718,12 @@ def subject_attendance_summary(
 def my_attendance(
     month: int = Query(..., ge=1, le=12),
     year: int = Query(..., ge=2020, le=2100),
-    date: Optional[str] = Query(None, description="Optional specific date YYYY-MM-DD (IST)"),
+    date: Optional[str] = Query(None, max_length=16, description="Optional specific date YYYY-MM-DD (IST)"),
     current_user: dict = Depends(get_current_user),
 ):
-    """
-    Student's own attendance for a month.
-    The student_id is ALWAYS derived from the authenticated JWT.
-    Never trusts request parameters for identity.
-    """
     supabase = get_supabase()
-
-    # Derive student from JWT — never from query params
     student_id = get_student_id_from_user(current_user, supabase)
 
-    # Get the student's section
     stu_res = (
         supabase.table("students")
         .select("id, section, users!inner(id, full_name, ic_number)")
@@ -782,12 +739,10 @@ def my_attendance(
     if isinstance(user_info, list):
         user_info = user_info[0] if user_info else {}
 
-    import calendar
     days_in_month = calendar.monthrange(year, month)[1]
     start_utc = f"{year:04d}-{month:02d}-01T00:00:00+05:30"
     end_utc = f"{year:04d}-{month:02d}-{days_in_month:02d}T23:59:59+05:30"
 
-    # Fetch sessions applicable to the student's section in the month
     session_query = (
         supabase.table("attendance_sessions")
         .select("id, subject_name, section, created_at, expires_at")
@@ -799,8 +754,6 @@ def my_attendance(
 
     session_res = session_query.execute()
     all_sessions = session_res.data or []
-
-    # Filter by specific date if provided
     if date:
         all_sessions = [s for s in all_sessions if session_date_ist(s["created_at"]) == date]
 
@@ -812,17 +765,10 @@ def my_attendance(
             "month": month,
             "year": year,
             "rows": [],
-            "summary": {
-                "present": 0,
-                "absent": 0,
-                "applicable_sessions": 0,
-                "percentage": 0.0,
-            },
+            "summary": {"present": 0, "absent": 0, "applicable_sessions": 0, "percentage": 0.0},
         }
 
     session_ids = [s["id"] for s in all_sessions]
-
-    # Fetch this student's attendance records for those sessions
     rec_res = (
         supabase.table("attendance_records")
         .select("session_id, marked_at")
@@ -838,9 +784,6 @@ def my_attendance(
 
     for sess in sorted(all_sessions, key=lambda s: s["created_at"]):
         sess_id = sess["id"]
-        d_iso = session_date_ist(sess["created_at"])
-        d_display = session_date_display(sess["created_at"])
-
         if sess_id in presence_map:
             status = "PRESENT"
             marked_at = presence_map[sess_id]
@@ -852,17 +795,19 @@ def my_attendance(
             present_time = None
             absent_count += 1
 
-        rows.append({
-            "session_id": sess_id,
-            "date": d_iso,
-            "date_display": d_display,
-            "subject_name": sess.get("subject_name", ""),
-            "section": stu_section,
-            "status": status,
-            "marked_at": marked_at,
-            "present_time": present_time,
-            "present_time_full": to_ist_datetime(marked_at),
-        })
+        rows.append(
+            {
+                "session_id": sess_id,
+                "date": session_date_ist(sess["created_at"]),
+                "date_display": session_date_display(sess["created_at"]),
+                "subject_name": sess.get("subject_name", ""),
+                "section": stu_section,
+                "status": status,
+                "marked_at": marked_at,
+                "present_time": present_time,
+                "present_time_full": to_ist_datetime(marked_at),
+            }
+        )
 
     applicable_sessions = len(all_sessions)
     percentage = round(present_count / applicable_sessions * 100, 2) if applicable_sessions > 0 else 0.0
@@ -883,31 +828,20 @@ def my_attendance(
     }
 
 
-# ─── REPORTING: Student Subject Summary ──────────────────────────────────────
-
 @router.get("/report/my/subjects")
 def my_subject_summary(
     month: int = Query(..., ge=1, le=12),
     year: int = Query(..., ge=2020, le=2100),
     current_user: dict = Depends(get_current_user),
 ):
-    """Subject-wise attendance summary for the authenticated student."""
     supabase = get_supabase()
-
     student_id = get_student_id_from_user(current_user, supabase)
 
-    stu_res = (
-        supabase.table("students")
-        .select("id, section")
-        .eq("id", student_id)
-        .execute()
-    )
+    stu_res = supabase.table("students").select("id, section").eq("id", student_id).execute()
     if not stu_res.data:
         raise HTTPException(status_code=404, detail="Student not found.")
 
     stu_section = stu_res.data[0].get("section") or ""
-
-    import calendar
     days_in_month = calendar.monthrange(year, month)[1]
     start_utc = f"{year:04d}-{month:02d}-01T00:00:00+05:30"
     end_utc = f"{year:04d}-{month:02d}-{days_in_month:02d}T23:59:59+05:30"
@@ -923,7 +857,6 @@ def my_subject_summary(
 
     session_res = session_query.execute()
     all_sessions = session_res.data or []
-
     if not all_sessions:
         return []
 
@@ -937,7 +870,6 @@ def my_subject_summary(
     )
     present_sessions = {r["session_id"] for r in (rec_res.data or [])}
 
-    # Group by subject
     subject_map: dict[str, dict] = {}
     for sess in all_sessions:
         subj = sess.get("subject_name", "Unknown")
@@ -953,13 +885,15 @@ def my_subject_summary(
         present = info["present"]
         absent = total - present
         percentage = round(present / total * 100, 2) if total > 0 else 0.0
-        result.append({
-            "subject": subj,
-            "total": total,
-            "present": present,
-            "absent": absent,
-            "percentage": percentage,
-        })
+        result.append(
+            {
+                "subject": subj,
+                "total": total,
+                "present": present,
+                "absent": absent,
+                "percentage": percentage,
+            }
+        )
 
     result.sort(key=lambda r: r["subject"])
     return result

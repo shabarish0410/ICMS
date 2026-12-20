@@ -6,11 +6,10 @@ export default function AttendanceQRCode({ sessionId }: { sessionId: string }) {
   const [scanUrl, setScanUrl] = React.useState('');
 
   React.useEffect(() => {
-    // Use the actual hostname, but if it's localhost, swap it with the machine's LAN IP
-    // so mobile devices can scan the QR code and connect to the dev server.
     let hostname = window.location.hostname;
-    if (hostname === 'localhost' || hostname === '127.0.0.1') {
-      hostname = '192.168.31.214';
+    const devLanHost = process.env.NEXT_PUBLIC_LAN_HOST;
+    if ((hostname === 'localhost' || hostname === '127.0.0.1') && devLanHost) {
+      hostname = devLanHost;
     }
     const port = window.location.port;
     const protocol = window.location.protocol;

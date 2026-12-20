@@ -90,7 +90,16 @@ export default function TeamsPage() {
 
   const handleImportSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!importFile) { toast.error("Please select a file first"); return; }
+    if (!importFile) { toast.error('Please select a file first'); return; }
+    const ext = importFile.name.toLowerCase().split('.').pop() || '';
+    if (!['csv', 'xlsx', 'xls'].includes(ext)) {
+      toast.error('Invalid file type. Please upload a .csv, .xlsx, or .xls file.');
+      return;
+    }
+    if (importFile.size > 20 * 1024 * 1024) {
+      toast.error('File is too large. Maximum size is 20MB.');
+      return;
+    }
     importMutation.mutate(importFile);
   };
 
@@ -254,7 +263,7 @@ export default function TeamsPage() {
                   <input 
                     type="file" 
                     ref={fileInputRef}
-                    accept=".csv, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/vnd.ms-excel, application/pdf"
+                    accept=".csv,.xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
                     className="hidden"
                     onChange={(e) => setImportFile(e.target.files?.[0] || null)}
                   />

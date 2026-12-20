@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useState } from 'react';
 import { useAuth } from '@/context/AuthContext';
+import { sanitizeUrl } from '@/lib/sanitize';
 import {
   LayoutDashboard,
   GraduationCap,
@@ -284,9 +285,9 @@ export default function Sidebar() {
           >
             {/* Avatar */}
             <div className="w-7 h-7 rounded-full bg-[#2563EB] flex items-center justify-center text-white text-xs font-bold flex-shrink-0 overflow-hidden">
-              {(user as any).face_image_url ? (
+              {sanitizeUrl((user as any).face_image_url, { allowDataImage: true }) ? (
                 <img
-                  src={(user as any).face_image_url}
+                  src={sanitizeUrl((user as any).face_image_url, { allowDataImage: true })}
                   alt={user.full_name}
                   className="w-full h-full object-cover"
                 />

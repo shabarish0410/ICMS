@@ -40,19 +40,20 @@ export default function CreateSessionForm({ onCreate }: CreateSessionProps) {
         });
         lat = pos.coords.latitude;
         lng = pos.coords.longitude;
-        
-        console.log("========== GENERATOR LOCATION ==========");
-        console.log("Latitude:", pos.coords.latitude);
-        console.log("Longitude:", pos.coords.longitude);
-        console.log("Accuracy:", pos.coords.accuracy);
-        console.log("Captured At:", new Date().toISOString());
-        console.log("========================================");
+      }
+
+      const subject = formData.subject_name.trim();
+      const section = formData.section.trim();
+      if (!subject) {
+        setLocationError('Subject name is required.');
+        setLoading(false);
+        return;
       }
 
       await onCreate({
-        subject_name: formData.subject_name,
-        section: formData.section,
-        duration_minutes: formData.duration_minutes,
+        subject_name: subject,
+        section,
+        duration_minutes: Math.min(480, Math.max(1, Number(formData.duration_minutes) || 15)),
         gps_latitude: lat,
         gps_longitude: lng,
         gps_radius: formData.gps_enabled ? formData.gps_radius : undefined,

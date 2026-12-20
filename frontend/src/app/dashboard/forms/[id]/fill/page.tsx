@@ -7,6 +7,7 @@ import { useAuth } from '@/context/AuthContext';
 import { formsAPI, uploadsAPI } from '@/services/api';
 import { Loader2, ArrowLeft, Send, CheckCircle2, FileUp } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { sanitizeUrl } from '@/lib/sanitize';
 
 export default function FillFormPage() {
   const { id } = useParams();
@@ -30,12 +31,27 @@ export default function FillFormPage() {
     onError: (err: any) => toast.error(err.response?.data?.detail || 'Failed to submit response')
   });
 
-  const handleFileChange = async (qId: number, file: File) => {
+  const handleFileChange = async (qId: number, file?: File) => {
     if (!file) return;
+    const ext = file.name.toLowerCase().split('.').pop() || '';
+    const allowedExt = new Set(['pdf', 'jpg', 'jpeg', 'png', 'webp', 'doc', 'docx', 'xlsx', 'csv']);
+    if (!allowedExt.has(ext)) {
+      toast.error('Unsupported file type. Allowed: PDF, images, Office docs, CSV.');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error('File exceeds 10MB limit.');
+      return;
+    }
     setUploadingFields(prev => ({ ...prev, [qId]: true }));
     try {
       const res = await uploadsAPI.upload(file);
-      setAnswers((prev: any) => ({ ...prev, [qId]: { answer: file.name, file_path: res.data.file_url } }));
+      const safeUrl = sanitizeUrl(res.data?.file_url);
+      if (!safeUrl) {
+        toast.error('Invalid upload response URL');
+        return;
+      }
+      setAnswers((prev: any) => ({ ...prev, [qId]: { answer: file.name, file_path: safeUrl } }));
       toast.success('File uploaded successfully!');
     } catch (err) {
       toast.error('Failed to upload file');
@@ -160,7 +176,7 @@ export default function FillFormPage() {
                         <span className="text-sm text-dark-550 font-medium">Add file</span>
                       </>
                     )}
-                    <input type="file" onChange={e => handleFileChange(q.id, e.target.files![0])} className="absolute inset-0 opacity-0 cursor-pointer" disabled={uploadingFields[q.id]} />
+                    <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.xlsx,.csv" onChange={e => handleFileChange(q.id, e.target.files?.[0])} className="absolute inset-0 opacity-0 cursor-pointer" disabled={uploadingFields[q.id]} />
                   </div>
                 )}
               </div>

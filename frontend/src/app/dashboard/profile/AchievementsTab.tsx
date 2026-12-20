@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { achievementsAPI, uploadsAPI } from '@/services/api';
 import toast from 'react-hot-toast';
 import { Loader2, Plus, Upload, Trash2, Edit2, FileText, CheckCircle2, XCircle, Clock, X } from 'lucide-react';
+import { sanitizeUrl } from '@/lib/sanitize';
 
 export default function AchievementsTab() {
   const [achievements, setAchievements] = useState<any[]>([]);
@@ -39,7 +40,8 @@ export default function AchievementsTab() {
     if (e.target.files && e.target.files[0]) {
       const selected = e.target.files[0];
       const validTypes = ['image/jpeg', 'image/png', 'application/pdf'];
-      if (!validTypes.includes(selected.type)) {
+      const ext = selected.name.toLowerCase().split('.').pop() || '';
+      if (!validTypes.includes(selected.type) || !['jpg', 'jpeg', 'png', 'pdf'].includes(ext)) {
         toast.error('Please upload a JPG, PNG, or PDF file.');
         return;
       }
@@ -212,8 +214,8 @@ export default function AchievementsTab() {
                   </div>
                 )}
                 
-                {item.certificate_url && (
-                  <a href={item.certificate_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 mt-4 text-sm font-medium text-brand-indigo hover:underline">
+                {sanitizeUrl(item.certificate_url, { allowDataImage: true }) && (
+                  <a href={sanitizeUrl(item.certificate_url, { allowDataImage: true })} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 mt-4 text-sm font-medium text-brand-indigo hover:underline">
                     <FileText className="w-4 h-4" /> View Certificate Document
                   </a>
                 )}

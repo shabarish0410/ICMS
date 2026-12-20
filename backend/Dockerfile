@@ -9,14 +9,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /build
 
-# Install only the build-time OS deps (gcc, libpq-dev for psycopg2, etc.)
-# These will NOT appear in the final runtime image
+# Minimal build-time tools only when wheel compilation is required
 RUN apt-get update && apt-get install -y --no-install-recommends \
         gcc \
-        g++ \
-        libpq-dev \
-        libglib2.0-dev \
-        libgl1-mesa-dev \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy requirements and pre-compile all wheels into /wheels
@@ -38,12 +33,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Runtime-only OS deps (libpq for psycopg2, libglib/libgl for Pillow/OpenCV)
+# Runtime-only healthcheck utility
 RUN apt-get update && apt-get install -y --no-install-recommends \
         curl \
-        libpq5 \
-        libglib2.0-0 \
-        libgl1-mesa-glx \
     && rm -rf /var/lib/apt/lists/*
 
 # Create non-root user
@@ -62,15 +54,15 @@ RUN pip install \
 # Copy application code
 COPY --chown=appuser:appuser . .
 
-# Ensure uploads directory exists and is writable
-RUN mkdir -p uploads && chown -R appuser:appuser /app
+# Ensure uploads and logs directories exist and are writable
+RUN mkdir -p uploads logs && chown -R appuser:appuser /app
 
 USER appuser
 
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
-    CMD curl -f http://localhost:8000/health || exit 1
+    CMD curl -f http://localhost:8000/api/health || exit 1
 
-# 2 workers: safe for 512MB RAM (Render free tier)
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+# Single uvicorn worker keeps in-memory rate limits/import jobs consistent on 512MB RAM
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

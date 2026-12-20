@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { adminAchievementsAPI } from '@/services/api';
 import toast from 'react-hot-toast';
 import { Loader2, Search, Filter, CheckCircle2, XCircle, FileText, Clock, ExternalLink } from 'lucide-react';
+import { sanitizeUrl } from '@/lib/sanitize';
 
 export default function AdminAchievementsPage() {
   const [submissions, setSubmissions] = useState<any[]>([]);
@@ -209,13 +210,13 @@ export default function AdminAchievementsPage() {
                   </div>
                 </div>
 
-                {selectedSubmission.certificate_url && (
+                {sanitizeUrl(selectedSubmission.certificate_url, { allowDataImage: true }) && (
                   <div>
                     <h4 className="text-sm font-semibold text-dark-500 uppercase tracking-wider mb-2">Attached Document</h4>
                     <a 
-                      href={selectedSubmission.certificate_url} 
+                      href={sanitizeUrl(selectedSubmission.certificate_url, { allowDataImage: true })} 
                       target="_blank" 
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       className="flex items-center justify-between p-4 bg-brand-indigo/5 border border-brand-indigo/20 rounded-xl hover:bg-brand-indigo/10 transition-colors group"
                     >
                       <div className="flex items-center gap-3">

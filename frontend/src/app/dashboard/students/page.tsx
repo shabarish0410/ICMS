@@ -185,14 +185,45 @@ export default function StudentsPage() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const payload: any = { ic_number: form.ic_number, full_name: form.full_name, department: form.department, year: Number(form.year), semester: Number(form.semester), mentor_name: form.mentor_name || undefined };
-    if (editing) { updateMutation.mutate({ id: editing.id, data: payload }); }
-    else { payload.password = form.password; createMutation.mutate(payload); }
+    const ic = form.ic_number.trim().toUpperCase();
+    const fullName = form.full_name.trim();
+    const department = form.department.trim();
+    if (!fullName || !department) {
+      toast.error('Full Name and Department are required');
+      return;
+    }
+    const payload: any = {
+      ic_number: ic,
+      full_name: fullName,
+      department,
+      year: Number(form.year),
+      semester: Number(form.semester),
+      mentor_name: form.mentor_name.trim() || undefined,
+    };
+    if (editing) {
+      updateMutation.mutate({ id: editing.id, data: payload });
+    } else {
+      if (!/^IC\d{7}$/.test(ic)) {
+        toast.error('IC Number must follow format IC followed by 7 digits (e.g. IC2024011)');
+        return;
+      }
+      if (!/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*(),.?":{}|<>]).{8,}$/.test(form.password)) {
+        toast.error('Password must be 8+ characters with upper, lower, digit, and special character');
+        return;
+      }
+      payload.password = form.password;
+      createMutation.mutate(payload);
+    }
   };
 
   const handleImportSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!importFile) { toast.error('Please select a file first'); return; }
+    const ext = importFile.name.toLowerCase().split('.').pop() || '';
+    if (!['csv', 'xlsx', 'xls'].includes(ext)) {
+      toast.error('Invalid file type. Please upload a .csv, .xlsx, or .xls file.');
+      return;
+    }
     if (importFile.size > 20 * 1024 * 1024) { toast.error('File is too large. Maximum size is 20MB.'); return; }
     startImportMutation.mutate(importFile);
   };
@@ -356,7 +387,7 @@ export default function StudentsPage() {
                   <div><label className="block text-sm font-medium text-dark-700 dark:text-dark-300 mb-1">IC Number</label>
                     <input value={form.ic_number} onChange={(e) => setForm({ ...form, ic_number: e.target.value })} placeholder="IC2024011" required className="input-field" /></div>
                   <div><label className="block text-sm font-medium text-dark-700 dark:text-dark-300 mb-1">Password</label>
-                    <input type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} placeholder="Enter password" required className="input-field" /></div>
+                    <input type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} placeholder="Min 8 chars, upper, lower, number, special" minLength={8} maxLength={72} required className="input-field" /></div>
                 </div>
               )}
               <div><label className="block text-sm font-medium text-dark-700 dark:text-dark-300 mb-1">Full Name</label>
@@ -410,7 +441,7 @@ export default function StudentsPage() {
                 onDragLeave={() => setIsDragging(false)}
                 onDrop={handleDrop}
                 className={`border-2 border-dashed rounded-xl p-8 text-center transition-all ${isDragging ? 'border-primary-500 bg-primary-50 dark:bg-primary-500/10' : 'border-dark-300 dark:border-dark-600 hover:bg-dark-50 dark:hover:bg-dark-800'}`}>
-                <input type="file" ref={fileInputRef} accept=".csv,.xlsx,.pdf"
+                <input type="file" ref={fileInputRef} accept=".csv,.xlsx,.xls"
                   className="hidden" onChange={(e) => setImportFile(e.target.files?.[0] || null)} />
                 <button type="button" onClick={() => fileInputRef.current?.click()} className="flex flex-col items-center justify-center w-full">
                   <Upload className={`w-10 h-10 mb-3 transition-colors ${isDragging ? 'text-primary-500' : 'text-dark-400'}`} />

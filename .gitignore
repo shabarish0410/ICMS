@@ -1,0 +1,56 @@
+# Environment files (never commit real secrets)
+.env
+.env.*
+!.env.example
+
+# Python virtual environments & caches
+venv/
+.venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Node / Next.js / Mobile dependencies & build output
+node_modules/
+**/node_modules/
+.next/
+out/
+build/
+dist/
+*.tsbuildinfo
+
+# Credentials, keys & certificates
+credentials/
+backend/credentials/
+*service-account*.json
+*.pem
+*.key
+
+# Runtime logs, temp files & uploads
+logs/
+**/logs/
+*.log
+upload_error.txt
+debug.txt
+backend/exports/
+backend/uploads/*
+!backend/uploads/.gitkeep
+
+# Local databases
+*.db
+*.sqlite3
+
+# Supabase CLI temp/cache
+supabase/.temp/
+supabase/supabase/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+*.swp
+*.swo

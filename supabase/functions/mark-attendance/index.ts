@@ -1,128 +1,184 @@
-import { serve } from 'https://deno.land/std@0.192.0/http/server.ts';
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { verifyICMSJWT, corsHeaders } from '../_shared/auth.ts';
+import { serve } from "https://deno.land/std@0.192.0/http/server.ts";
+import {
+  HttpError,
+  UUID_RE,
+  getServiceClient,
+  handleCorsPreflight,
+  jsonResponse,
+  verifyICMSJWT,
+} from "../_shared/auth.ts";
 
-// Haversine formula to calculate distance in meters
-function calculateDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
-  const R = 6371e3; // metres
-  const φ1 = lat1 * Math.PI / 180; // φ, λ in radians
-  const φ2 = lat2 * Math.PI / 180;
-  const Δφ = (lat2 - lat1) * Math.PI / 180;
-  const Δλ = (lon2 - lon1) * Math.PI / 180;
+function calculateDistance(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number,
+): number {
+  const R = 6371e3;
+  const phi1 = (lat1 * Math.PI) / 180;
+  const phi2 = (lat2 * Math.PI) / 180;
+  const dPhi = ((lat2 - lat1) * Math.PI) / 180;
+  const dLambda = ((lon2 - lon1) * Math.PI) / 180;
 
-  const a = Math.sin(Δφ / 2) * Math.sin(Δφ / 2) +
-            Math.cos(φ1) * Math.cos(φ2) *
-            Math.sin(Δλ / 2) * Math.sin(Δλ / 2);
+  const a =
+    Math.sin(dPhi / 2) * Math.sin(dPhi / 2) +
+    Math.cos(phi1) *
+      Math.cos(phi2) *
+      Math.sin(dLambda / 2) *
+      Math.sin(dLambda / 2);
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-
-  return R * c; // in metres
+  return R * c;
 }
 
 serve(async (req) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
+  const preflight = handleCorsPreflight(req);
+  if (preflight) return preflight;
+
+  if (req.method !== "POST") {
+    return jsonResponse({ error: "Method not allowed" }, 405, req);
   }
 
   try {
-    const { session_id, latitude, longitude, device_id, ic_number } = await req.json();
-
-    if (!ic_number) {
-      return new Response(JSON.stringify({ error: 'IC Number is required' }), {
-        status: 400,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+    const authUser = await verifyICMSJWT(req);
+    if (authUser.role !== "student") {
+      throw new HttpError("Only students can mark attendance", 403);
     }
 
-    const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-    const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-    const supabase = createClient(supabaseUrl, supabaseServiceKey);
+    const body = await req.json();
+    const { session_id, latitude, longitude, device_id, ic_number } = body;
 
-    // 1. Get the user by ic_number
-    const { data: user, error: userError } = await supabase
-      .from('users')
-      .select('id, role_id')
-      .eq('ic_number', ic_number.toUpperCase())
-      .single();
-
-    if (userError || !user) {
-      throw new Error('Invalid IC Number or user not found');
+    if (typeof session_id !== "string" || !UUID_RE.test(session_id)) {
+      throw new HttpError("Valid session_id is required", 400);
     }
 
-    // 2. Get the student from users.id
+    if (ic_number !== undefined && ic_number !== null && String(ic_number).trim() !== "") {
+      const submittedIc = String(ic_number).trim().toUpperCase();
+      if (!authUser.ic_number || submittedIc !== authUser.ic_number.toUpperCase()) {
+        throw new HttpError("Cannot mark attendance for another user", 403);
+      }
+    }
+
+    const supabase = getServiceClient();
+
     const { data: student, error: studentError } = await supabase
-      .from('students')
-      .select('id')
-      .eq('user_id', user.id)
-      .single();
+      .from("students")
+      .select("id")
+      .eq("user_id", authUser.id)
+      .maybeSingle();
 
-    if (studentError || !student) {
-      throw new Error('Student profile not found for this user');
+    if (studentError) {
+      console.error("[mark-attendance] Student lookup error:", studentError.message);
+      throw new HttpError("Database error", 500);
+    }
+    if (!student) {
+      throw new HttpError("Student profile not found for this user", 404);
     }
 
-    // 3. Get the session
     const { data: session, error: sessionError } = await supabase
-      .from('attendance_sessions')
-      .select('*')
-      .eq('id', session_id)
-      .single();
+      .from("attendance_sessions")
+      .select(
+        "id, is_active, expires_at, gps_latitude, gps_longitude, gps_radius",
+      )
+      .eq("id", session_id)
+      .maybeSingle();
 
-    if (sessionError || !session) {
-      throw new Error('Invalid or non-existent session');
+    if (sessionError) {
+      console.error("[mark-attendance] Session lookup error:", sessionError.message);
+      throw new HttpError("Database error", 500);
     }
-
+    if (!session) {
+      throw new HttpError("Invalid or non-existent session", 404);
+    }
     if (!session.is_active) {
-      throw new Error('This attendance session has been closed.');
+      throw new HttpError("This attendance session has been closed.", 400);
     }
-
     if (new Date(session.expires_at) < new Date()) {
-      throw new Error('This attendance session has expired.');
+      throw new HttpError("This attendance session has expired.", 400);
     }
 
-    // 4. Verify GPS if configured
-    if (session.gps_latitude && session.gps_longitude && session.gps_radius) {
-      if (!latitude || !longitude) {
-        throw new Error('Please enable location access to mark attendance.');
+    let validLat: number | null = null;
+    let validLng: number | null = null;
+    if (
+      latitude !== undefined &&
+      latitude !== null &&
+      longitude !== undefined &&
+      longitude !== null
+    ) {
+      const parsedLat = Number(latitude);
+      const parsedLng = Number(longitude);
+      if (
+        !Number.isFinite(parsedLat) ||
+        parsedLat < -90 ||
+        parsedLat > 90 ||
+        !Number.isFinite(parsedLng) ||
+        parsedLng < -180 ||
+        parsedLng > 180
+      ) {
+        throw new HttpError("Invalid GPS coordinates provided.", 400);
+      }
+      validLat = parsedLat;
+      validLng = parsedLng;
+    }
+
+    if (
+      session.gps_latitude !== null &&
+      session.gps_longitude !== null &&
+      session.gps_radius !== null
+    ) {
+      if (validLat === null || validLng === null) {
+        throw new HttpError(
+          "Please enable location access to mark attendance.",
+          400,
+        );
       }
       const distance = calculateDistance(
-        session.gps_latitude, session.gps_longitude,
-        latitude, longitude
+        session.gps_latitude,
+        session.gps_longitude,
+        validLat,
+        validLng,
       );
-      if (distance > session.gps_radius) {
-        throw new Error('You are outside the permitted attendance location.');
+      if (!Number.isFinite(distance) || distance > session.gps_radius) {
+        throw new HttpError(
+          "You are outside the permitted attendance location.",
+          403,
+        );
       }
     }
 
-    // 5. Insert Attendance Record
+    const safeDeviceId =
+      typeof device_id === "string" ? device_id.slice(0, 128) : null;
+
     const { data: record, error: insertError } = await supabase
-      .from('attendance_records')
+      .from("attendance_records")
       .insert({
         session_id,
         student_id: student.id,
-        student_name: user.full_name || 'Unknown Student',
-        student_identifier: ic_number.toUpperCase(),
-        latitude,
-        longitude,
-        device_id
+        student_name: authUser.full_name || "Unknown Student",
+        student_identifier: authUser.ic_number || String(authUser.id),
+        latitude: validLat,
+        longitude: validLng,
+        device_id: safeDeviceId,
       })
       .select()
       .single();
 
     if (insertError) {
-      // Postgres unique violation code is 23505
-      if (insertError.code === '23505') {
-        throw new Error('Attendance has already been marked for this session.');
+      if (insertError.code === "23505") {
+        throw new HttpError(
+          "Attendance has already been marked for this session.",
+          409,
+        );
       }
-      throw insertError;
+      console.error("[mark-attendance] Insert error:", insertError.message);
+      throw new HttpError("Failed to record attendance", 500);
     }
 
-    return new Response(JSON.stringify(record), {
-      status: 200,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
-  } catch (error: any) {
-    return new Response(JSON.stringify({ error: error.message }), {
-      status: 400,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+    return jsonResponse(record, 200, req);
+  } catch (error: unknown) {
+    if (error instanceof HttpError) {
+      return jsonResponse({ error: error.message }, error.status, req);
+    }
+    console.error("[mark-attendance] Unexpected error:", error);
+    return jsonResponse({ error: "Internal server error" }, 500, req);
   }
 });

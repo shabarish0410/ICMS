@@ -29,15 +29,30 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
   }, [isAuthenticated, isLoading, router]);
 
+  const normalizedPath = pathname?.endsWith('/') && pathname.length > 1
+    ? pathname.slice(0, -1)
+    : pathname || '';
+
+  const isAdminOnlyRoute =
+    normalizedPath === '/dashboard/admins' ||
+    normalizedPath.startsWith('/dashboard/admins/') ||
+    normalizedPath === '/dashboard/students' ||
+    normalizedPath.startsWith('/dashboard/students/') ||
+    normalizedPath === '/dashboard/forms/builder' ||
+    normalizedPath.startsWith('/dashboard/forms/builder/') ||
+    /^\/dashboard\/forms\/[^/]+\/responses(?:\/.*)?$/.test(normalizedPath);
+
   useEffect(() => {
     if (!isLoading && user) {
       if (user.must_change_password) {
         router.push('/complete-profile?step=password');
       } else if (!user.is_profile_completed) {
         router.push('/complete-profile');
+      } else if (isAdminOnlyRoute && !isAdmin) {
+        router.replace('/dashboard');
       }
     }
-  }, [isLoading, user, router]);
+  }, [isLoading, user, isAdmin, isAdminOnlyRoute, router]);
 
 
 
@@ -76,7 +91,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     );
   }
 
-  if (!isAuthenticated) return null;
+  if (!isAuthenticated || !user || user.must_change_password || !user.is_profile_completed) {
+    return null;
+  }
+
+  if (isAdminOnlyRoute && !isAdmin) {
+    return null;
+  }
 
   // Primary bottom navigation items for mobile
   const mobileNavItems = [

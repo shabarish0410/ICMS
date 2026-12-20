@@ -19,6 +19,21 @@ env/
 
 # Environment
 .env
+.env.*
+!.env.example
+
+# Credentials & Secrets
+credentials/
+*service-account*.json
+*.pem
+*.key
+
+# Logs & Runtime Outputs
+logs/
+*.log
+upload_error.txt
+debug.txt
+exports/
 
 # IDE
 .vscode/
@@ -31,5 +46,3 @@ uploads/*
 # OS
 .DS_Store
 Thumbs.db
-backend/credentials/
-*.json

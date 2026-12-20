@@ -5,8 +5,7 @@ import CreateSessionForm from './CreateSessionForm';
 import ActiveSessionCard from './ActiveSessionCard';
 import AttendanceHistoryTab from './AttendanceHistoryTab';
 import MonthlyReportTab from './MonthlyReportTab';
-import { tokenStorage, dashboardAPI, attendanceAPI } from '@/services/api';
-import { createClient } from '@/utils/supabase/client';
+import { dashboardAPI, attendanceAPI } from '@/services/api';
 
 type Tab = 'live' | 'history' | 'monthly';
 
@@ -60,29 +59,31 @@ export default function AdminAttendance() {
 
     fetchRecords();
 
-    // Subscribe to realtime inserts
-    const supabase = createClient();
+    // Poll authenticated backend records API every 5 seconds while a live session is open
     const sessionId = session.id as string;
-    const channel = supabase
-      .channel(`attendance_records_${sessionId}`)
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'attendance_records',
-          filter: `session_id=eq.${sessionId}`,
-        },
-        (payload) => {
-          const newRecord = payload.new as Record<string, unknown>;
-          setRecords((prev) => [newRecord, ...prev]);
-          toast.success(`${newRecord.student_name} marked attendance!`);
+    const interval = setInterval(async () => {
+      try {
+        const res = await attendanceAPI.getRecords(sessionId);
+        if (Array.isArray(res.data)) {
+          setRecords((prev) => {
+            const existingIds = new Set(prev.map((r) => r.id));
+            const next = res.data as Record<string, unknown>[];
+            const newlyAdded = next.filter((r) => r.id && !existingIds.has(r.id));
+            for (const rec of newlyAdded) {
+              if (rec.student_name) {
+                toast.success(`${String(rec.student_name)} marked attendance!`);
+              }
+            }
+            return next;
+          });
         }
-      )
-      .subscribe();
+      } catch {
+        // Silently retry on next interval
+      }
+    }, 5000);
 
     return () => {
-      supabase.removeChannel(channel);
+      clearInterval(interval);
     };
   }, [session]);
 

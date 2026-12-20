@@ -1,99 +1,177 @@
-/**
- * webauthn-auth-options  (v3 — efficient lookup, graceful errors)
- *
- * Public endpoint — no JWT required.
- * POST /functions/v1/webauthn-auth-options
- * Body: { "session_id": "<uuid>", "ic_number": "IC2024004" }
- *
- * Returns 404 + NO_CREDENTIALS if student hasn't registered yet → frontend switches to register flow.
- */
-import { serve } from 'https://deno.land/std@0.192.0/http/server.ts';
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { corsHeaders } from '../_shared/cors.ts';
-import { generateChallenge } from '../_shared/webauthn.ts';
+import { serve } from "https://deno.land/std@0.192.0/http/server.ts";
+import {
+  HttpError,
+  UUID_RE,
+  getServiceClient,
+  getWebAuthnConfig,
+  handleCorsPreflight,
+  jsonResponse,
+} from "../_shared/auth.ts";
+import { generateChallenge } from "../_shared/webauthn.ts";
+
+function sanitizeIdentifier(raw: unknown): string {
+  if (typeof raw !== "string") {
+    throw new HttpError("Valid ic_number is required", 400);
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length < 2 || trimmed.length > 80) {
+    throw new HttpError("Invalid IC Number or name length", 400);
+  }
+  if (/[%_\\*,]/.test(trimmed)) {
+    throw new HttpError("Invalid characters in IC Number or name", 400);
+  }
+  return trimmed;
+}
 
 serve(async (req) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  const preflight = handleCorsPreflight(req);
+  if (preflight) return preflight;
+
+  if (req.method !== "POST") {
+    return jsonResponse({ error: "Method not allowed" }, 405, req);
+  }
 
   try {
-    const { session_id, ic_number } = await req.json();
-    if (!session_id || !ic_number) throw new Error('session_id and ic_number are required');
+    const body = await req.json();
+    const { session_id, ic_number } = body;
 
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL')!,
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
-    );
+    if (typeof session_id !== "string" || !UUID_RE.test(session_id)) {
+      throw new HttpError("Valid session_id is required", 400);
+    }
+    const identifier = sanitizeIdentifier(ic_number);
+    const icUpper = identifier.toUpperCase();
 
-    const ic = ic_number.trim().toUpperCase();
+    const supabase = getServiceClient();
 
-    // 1. Efficient indexed lookup — ic_number first, name fallback
-    let dbUser: any = null;
+    // Verify attendance session exists, is active, and is not expired BEFORE querying students
+    const { data: session, error: sessionErr } = await supabase
+      .from("attendance_sessions")
+      .select("id, is_active, expires_at")
+      .eq("id", session_id)
+      .maybeSingle();
+
+    if (sessionErr) {
+      console.error("[webauthn-auth-options] Session lookup:", sessionErr.message);
+      throw new HttpError("Database error", 500);
+    }
+    if (!session || !session.is_active || new Date(session.expires_at) < new Date()) {
+      throw new HttpError("Attendance session is invalid, closed, or expired.", 400);
+    }
+
+    // Exact match on ic_number first; unambiguous case-insensitive match on full_name fallback
+    let dbUser: { id: number; ic_number: string | null; full_name: string | null; is_active: boolean } | null = null;
+
     const { data: byIc, error: icErr } = await supabase
-      .from('users').select('id, ic_number, full_name').ilike('ic_number', ic).maybeSingle();
+      .from("users")
+      .select("id, ic_number, full_name, is_active")
+      .eq("ic_number", icUpper)
+      .maybeSingle();
 
-    if (icErr) throw new Error(`Database error: ${icErr.message}`);
+    if (icErr) {
+      console.error("[webauthn-auth-options] User IC lookup:", icErr.message);
+      throw new HttpError("Database error", 500);
+    }
 
     if (byIc) {
       dbUser = byIc;
     } else {
-      const { data: byName, error: nameErr } = await supabase
-        .from('users').select('id, ic_number, full_name').ilike('full_name', ic).maybeSingle();
-      if (nameErr) throw new Error(`Database error: ${nameErr.message}`);
-      if (byName) dbUser = byName;
+      const { data: byNameList, error: nameErr } = await supabase
+        .from("users")
+        .select("id, ic_number, full_name, is_active")
+        .ilike("full_name", identifier)
+        .limit(2);
+
+      if (nameErr) {
+        console.error("[webauthn-auth-options] User name lookup:", nameErr.message);
+        throw new HttpError("Database error", 500);
+      }
+      if (byNameList && byNameList.length > 1) {
+        throw new HttpError(
+          "Multiple students match this name. Please enter your exact IC Number.",
+          400,
+        );
+      }
+      if (byNameList && byNameList.length === 1) {
+        dbUser = byNameList[0];
+      }
     }
 
-    if (!dbUser) throw new Error(`No student found with ID or name '${ic}'.`);
+    if (!dbUser || dbUser.is_active !== true) {
+      throw new HttpError("No active student found matching that ID or name.", 404);
+    }
 
-    // 2. Resolve student_id
     const { data: student, error: studentErr } = await supabase
-      .from('students').select('id').eq('user_id', dbUser.id).maybeSingle();
+      .from("students")
+      .select("id")
+      .eq("user_id", dbUser.id)
+      .maybeSingle();
 
-    if (studentErr) throw new Error(`Database error: ${studentErr.message}`);
-    if (!student) throw new Error('Student profile not found for this user.');
+    if (studentErr) {
+      console.error("[webauthn-auth-options] Student lookup:", studentErr.message);
+      throw new HttpError("Database error", 500);
+    }
+    if (!student) {
+      throw new HttpError("Student profile not found for this user.", 404);
+    }
 
-    // 3. Look up all registered credentials for this student
     const { data: credentials, error: credsErr } = await supabase
-      .from('biometric_credentials').select('credential_id').eq('student_id', student.id);
+      .from("biometric_credentials")
+      .select("credential_id")
+      .eq("student_id", student.id);
 
-    if (credsErr) throw new Error(`Credential lookup error: ${credsErr.message}`);
+    if (credsErr) {
+      console.error("[webauthn-auth-options] Creds lookup:", credsErr.message);
+      throw new HttpError("Credential lookup failed", 500);
+    }
 
-    // Signal frontend to start registration flow instead
     if (!credentials || credentials.length === 0) {
-      return new Response(
-        JSON.stringify({ error: 'NO_CREDENTIALS', message: 'No biometric registered. Switching to registration.' }),
-        { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      return jsonResponse(
+        {
+          error: "NO_CREDENTIALS",
+          message: "No biometric registered for this account. Please sign in to register your device.",
+        },
+        404,
+        req,
       );
     }
 
-    // 4. Generate and store challenge
     const challenge = generateChallenge();
     const { error: challengeErr } = await supabase
-      .from('webauthn_challenges')
-      .insert({ challenge, student_id: student.id, session_id, purpose: 'authenticate' });
+      .from("webauthn_challenges")
+      .insert({
+        challenge,
+        student_id: student.id,
+        session_id: session.id,
+        purpose: "authenticate",
+      });
 
-    if (challengeErr) throw new Error(`Could not create challenge: ${challengeErr.message}`);
+    if (challengeErr) {
+      console.error("[webauthn-auth-options] Challenge insert:", challengeErr.message);
+      throw new HttpError("Could not create authentication challenge", 500);
+    }
 
-    const rpId = Deno.env.get('WEBAUTHN_RP_ID') || 'localhost';
+    const { rpId } = getWebAuthnConfig(req);
 
-    return new Response(
-      JSON.stringify({
+    return jsonResponse(
+      {
         challenge,
         rpId,
         allowCredentials: credentials.map((c) => ({
           id: c.credential_id,
-          type: 'public-key',
-          transports: ['internal'],
+          type: "public-key",
+          transports: ["internal"],
         })),
-        userVerification: 'required',
+        userVerification: "required",
         timeout: 60000,
-      }),
-      { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      },
+      200,
+      req,
     );
-  } catch (err: any) {
-    console.error('[webauthn-auth-options]', err.message);
-    return new Response(JSON.stringify({ error: err.message }), {
-      status: 400,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+  } catch (err: unknown) {
+    if (err instanceof HttpError) {
+      return jsonResponse({ error: err.message }, err.status, req);
+    }
+    console.error("[webauthn-auth-options] Unexpected error:", err);
+    return jsonResponse({ error: "Internal server error" }, 500, req);
   }
 });

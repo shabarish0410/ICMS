@@ -8,7 +8,7 @@ import * as FaceDetector from 'expo-face-detector';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
-const API_BASE = 'https://spark-innovation.onrender.com/api';
+const API_BASE = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:8000/api';
 
 type AppState = 'about' | 'permission' | 'environment' | 'camera' | 'processing' | 'success';
 
@@ -50,6 +50,9 @@ export default function FaceRegistrationScreen({ navigation }: any) {
   // Auth header helper
   const getAuthHeader = async () => {
     const token = await AsyncStorage.getItem('access_token');
+    if (!token) {
+      throw new Error('Authentication required. Please log in again.');
+    }
     return { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
   };
 

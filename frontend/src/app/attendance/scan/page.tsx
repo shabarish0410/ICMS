@@ -1,5 +1,6 @@
 'use client';
 import React, { useState, useEffect, useRef, Suspense } from 'react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { tokenStorage } from '@/services/api';
 import { createClient } from '@/utils/supabase/client';
@@ -12,11 +13,9 @@ async function callEdgeFunction(name: string, body: object): Promise<any> {
   const supabase = createClient();
   const token = tokenStorage.getToken(); // ICMS custom JWT
 
-  console.log(`[WebAuthn] Calling function:`, name);
-
   const { data, error } = await supabase.functions.invoke(name, {
     body,
-    ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
+    ...(token ? { headers: { 'x-icms-token': token } } : {}),
   });
 
   if (error) {
@@ -170,12 +169,6 @@ function ScanAttendanceContent() {
       const pos = await new Promise<GeolocationPosition>((resolve, reject) =>
         navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 15000 })
       );
-      
-      console.log("========== STUDENT LOCATION ==========");
-      console.log("Latitude:", pos.coords.latitude);
-      console.log("Longitude:", pos.coords.longitude);
-      console.log("Accuracy:", pos.coords.accuracy);
-      console.log("=======================================");
 
       return { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy };
     } catch (err: any) {
@@ -187,7 +180,13 @@ function ScanAttendanceContent() {
   // Step 1: Student submits IC number → move to biometric step
   const handleSubmitId = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!icNumber.trim() || !sessionId) return;
+    const cleaned = icNumber.trim();
+    if (!cleaned || !sessionId) return;
+    if (cleaned.length < 2 || cleaned.length > 80 || /[%_\\*,]/.test(cleaned)) {
+      setStatusMessage('Please enter a valid IC Number or registered full name.');
+      setStep('error');
+      return;
+    }
     if (sessionInfo && !sessionInfo.is_active) {
       setStatusMessage('This attendance session has been closed.');
       setStep('error');
@@ -200,16 +199,7 @@ function ScanAttendanceContent() {
   const handleBiometric = async () => {
     if (!sessionId) return;
 
-    // Diagnostic logging requested in Phase 13
-    console.table({
-      origin: window.location.origin,
-      hostname: window.location.hostname,
-      protocol: window.location.protocol,
-      secureContext: window.isSecureContext,
-      rpIdExpected: process.env.NEXT_PUBLIC_WEBAUTHN_RP_ID
-    });
-
-    // Phase 4 - Verify Secure Context
+    // Verify Secure Context
     if (window.location.protocol !== 'https:' && window.location.hostname !== 'localhost') {
         setStatusMessage('Biometric attendance requires HTTPS. Please open the official ICMS secure URL.');
         setStep('error');
@@ -259,7 +249,12 @@ function ScanAttendanceContent() {
       let credentialSerialized: any;
 
       if (isFirstTime) {
-        // First-time registration
+        if (!tokenStorage.getToken()) {
+          throw new Error(
+            'No biometric credential registered for this device. Please sign in to your ICMS account first to enroll biometrics.'
+          );
+        }
+        // First-time registration (requires authenticated ICMS session)
         setStatusMessage('Setting up your device security for the first time...');
         const regOptions = await callEdgeFunction('webauthn-register-options', {
           session_id: sessionId,
@@ -478,12 +473,22 @@ function ScanAttendanceContent() {
                 <h3 className="text-xl font-bold text-gray-900 dark:text-white">Failed</h3>
                 <p className="text-red-600 dark:text-red-400 font-medium mt-1">{statusMessage}</p>
               </div>
-              <button
-                onClick={() => { setStep('input'); setStatusMessage(''); }}
-                className="mt-4 px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition font-medium"
-              >
-                Try Again
-              </button>
+              <div className="flex flex-wrap justify-center gap-3 mt-4">
+                <button
+                  onClick={() => { setStep('input'); setStatusMessage(''); }}
+                  className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition font-medium"
+                >
+                  Try Again
+                </button>
+                {statusMessage.toLowerCase().includes('sign in') && (
+                  <Link
+                    href="/login"
+                    className="px-6 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 transition font-medium"
+                  >
+                    Sign In to Enroll
+                  </Link>
+                )}
+              </div>
             </div>
           )}
         </div>

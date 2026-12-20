@@ -1,47 +1,67 @@
 'use client';
 
-import React, { createContext, useEffect, useState } from 'react';
+import React, { createContext, useEffect, useRef } from 'react';
 import { useAuth } from './AuthContext';
-import { createClient } from '@/utils/supabase/client';
+import { notificationsAPI } from '@/services/api';
 import toast from 'react-hot-toast';
 
 const NotificationContext = createContext<undefined>(undefined);
 
 export function NotificationProvider({ children }: { children: React.ReactNode }) {
   const { user, isAuthenticated } = useAuth();
-  const [supabase] = useState(() => createClient());
+  const latestSeenIdRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!isAuthenticated || !user) return;
+    if (!isAuthenticated || !user) {
+      latestSeenIdRef.current = null;
+      return;
+    }
 
-    const channel = supabase
-      .channel('public:notifications')
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'notifications',
-          filter: `user_id=eq.${user.id}`,
-        },
-        (payload) => {
-          const notif = payload.new;
-          toast(notif.message, {
+    let cancelled = false;
+
+    const checkNotifications = async () => {
+      try {
+        const res = await notificationsAPI.list({ limit: 3, page: 1 });
+        if (cancelled) return;
+        const items: Array<{ id?: number; message?: string; is_read?: boolean }> =
+          Array.isArray(res.data?.items)
+            ? res.data.items
+            : Array.isArray(res.data)
+              ? res.data
+              : [];
+
+        if (items.length === 0 || typeof items[0]?.id !== 'number') return;
+
+        const newest = items[0];
+        if (latestSeenIdRef.current === null) {
+          latestSeenIdRef.current = newest.id!;
+          return;
+        }
+
+        if (newest.id! > latestSeenIdRef.current && !newest.is_read && newest.message) {
+          latestSeenIdRef.current = newest.id!;
+          toast(newest.message, {
             icon: '🔔',
             duration: 5000,
             style: {
               background: '#333',
               color: '#fff',
-            }
+            },
           });
         }
-      )
-      .subscribe();
+      } catch {
+        // Ignore transient polling failures
+      }
+    };
+
+    checkNotifications();
+    const interval = setInterval(checkNotifications, 30000);
 
     return () => {
-      supabase.removeChannel(channel);
+      cancelled = true;
+      clearInterval(interval);
     };
-  }, [user, isAuthenticated, supabase]);
+  }, [user, isAuthenticated]);
 
   return (
     <NotificationContext.Provider value={undefined}>

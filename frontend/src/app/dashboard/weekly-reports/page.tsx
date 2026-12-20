@@ -10,6 +10,7 @@ import {
   Paperclip, Download, Trash, Search, Filter 
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { sanitizeUrl } from '@/lib/sanitize';
 
 const statusColors: Record<string, string> = {
   submitted: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400',
@@ -72,10 +73,18 @@ export default function WeeklyReportsPage() {
   // File Upload Handlers
   const handleAttachmentUpload = async (file: File) => {
     if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error('Attachment exceeds 10MB limit');
+      return;
+    }
     setUploading(true);
     try {
       const res = await uploadsAPI.upload(file);
-      const url = res.data.file_url;
+      const url = sanitizeUrl(res.data?.file_url);
+      if (!url) {
+        toast.error('Invalid uploaded file URL');
+        return;
+      }
       setForm(prev => ({ ...prev, attachments: [...prev.attachments, url] }));
       toast.success('Attachment uploaded successfully!');
     } catch (err) {
@@ -244,12 +253,14 @@ export default function WeeklyReportsPage() {
                     </h4>
                     
                     <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
-                      {(r.attachments || []).map((url: string, index: number) => {
-                        const filename = url.split('/').pop() || `Attachment_${index + 1}`;
+                      {(r.attachments || []).map((rawUrl: string, index: number) => {
+                        const safeHref = sanitizeUrl(rawUrl);
+                        if (!safeHref) return null;
+                        const filename = safeHref.split('/').pop() || `Attachment_${index + 1}`;
                         return (
                           <a 
                             key={index}
-                            href={url}
+                            href={safeHref}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="flex items-center justify-between p-2.5 bg-white dark:bg-dark-800 border border-dark-200 dark:border-dark-700 hover:border-primary-500 dark:hover:border-primary-500 rounded-xl text-xs font-medium text-dark-700 dark:text-dark-300 transition-colors"

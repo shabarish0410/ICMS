@@ -1,27 +1,43 @@
-import math
-import io
 import csv
+import io
+import logging
+import math
+import secrets
+import threading
 import time
 import uuid
-import threading
-import logging
+from typing import Any, Dict, List, Optional
+
 import pandas as pd
 import pdfplumber
-from typing import List, Dict, Any, Optional
 
+from app.core.exceptions import (
+    BusinessLogicError,
+    NotFoundError,
+    PermissionDeniedError,
+    ValidationError,
+)
+from app.core.sanitization import escape_csv_cell, sanitize_optional_text
+from app.core.security import (
+    SAFE_STUDENT_SELECT,
+    SAFE_USER_SELECT,
+    hash_password,
+    strip_sensitive_fields,
+)
 from app.core.supabase import get_supabase
-from app.core.security import hash_password
-from app.core.exceptions import NotFoundError, ValidationError, BusinessLogicError, PermissionDeniedError
-from app.schemas import StudentCreate, StudentUpdate
+from app.schemas import StudentCreate, StudentUpdate, validate_ic_number, validate_password
 
 logger = logging.getLogger("icms.students")
 
-# ─── In-memory Job Store ─────────────────────────────────────────────────────
 _import_jobs: dict = {}
 _jobs_lock = threading.Lock()
 
-MAX_ROWS = 10000
-BATCH_SIZE = 500  # rows per Supabase batch insert
+MAX_ROWS = 5000
+BATCH_SIZE = 500
+
+
+def _generate_temp_password() -> str:
+    return secrets.token_urlsafe(12) + "A1!"
 
 
 def get_job(job_id: str) -> Optional[Dict[str, Any]]:
@@ -35,10 +51,7 @@ def set_job(job_id: str, data: Dict[str, Any]) -> None:
 
 
 def run_bulk_import(job_id: str, rows: List[Dict[str, Any]], student_role_id: int) -> None:
-    """
-    Background thread: processes all rows in batches of BATCH_SIZE,
-    updates job state for polling by the frontend.
-    """
+    """Background thread processing student import batches with strict input/password validation."""
     supabase = get_supabase()
     total = len(rows)
     started_at = time.time()
@@ -56,55 +69,100 @@ def run_bulk_import(job_id: str, rows: List[Dict[str, Any]], student_role_id: in
         raw_ic = str(row.get("ic_number", "")).strip()
         if raw_ic.endswith(".0"):
             raw_ic = raw_ic[:-2]
-            
-        ic = raw_ic
-        if not ic or ic.lower() in ("nan", "none", ""):
+        if not raw_ic or raw_ic.lower() in ("nan", "none"):
             error_rows.append({**row, "__row__": idx + 2, "__error__": "IC Number is empty"})
             failed_count += 1
             continue
+        try:
+            ic = validate_ic_number(raw_ic)
+        except ValueError as e:
+            error_rows.append({**row, "__row__": idx + 2, "__error__": str(e)})
+            failed_count += 1
+            continue
+
         if ic in existing_ics:
             error_rows.append({**row, "__row__": idx + 2, "__error__": f"Duplicate IC: {ic}"})
             skipped_count += 1
             continue
-        existing_ics.add(ic) 
+        existing_ics.add(ic)
         valid_rows.append((idx + 2, row, ic))
 
     total_valid = len(valid_rows)
     processed = 0
 
     for batch_start in range(0, total_valid, BATCH_SIZE):
-        batch = valid_rows[batch_start: batch_start + BATCH_SIZE]
+        batch = valid_rows[batch_start : batch_start + BATCH_SIZE]
         users_to_insert = []
         batch_meta = []
 
         for row_num, row, ic in batch:
             try:
-                full_name = str(row.get("full_name", "")).strip() or ic
-                email = str(row.get("email", "")).strip()
-                phone_number = str(row.get("phone_number", "")).strip()
-                department = str(row.get("department", "")).strip() or "General"
-                section = str(row.get("section", "")).strip()
+                raw_name = str(row.get("full_name", "")).strip()
+                full_name = (
+                    sanitize_optional_text(raw_name, max_length=255, allow_newlines=False)
+                    if raw_name and raw_name.lower() not in ("nan", "none")
+                    else ic
+                ) or ic
+                email_raw = str(row.get("email", "")).strip()
+                email = (
+                    sanitize_optional_text(email_raw, max_length=255, allow_newlines=False)
+                    if email_raw and email_raw.lower() not in ("nan", "none")
+                    else None
+                )
+                phone_raw = str(row.get("phone_number", "")).strip()
+                phone_number = (
+                    sanitize_optional_text(phone_raw, max_length=20, allow_newlines=False)
+                    if phone_raw and phone_raw.lower() not in ("nan", "none")
+                    else None
+                )
+                dept_raw = str(row.get("department", "")).strip()
+                department = (
+                    sanitize_optional_text(dept_raw, max_length=100, allow_newlines=False)
+                    if dept_raw and dept_raw.lower() not in ("nan", "none")
+                    else "General"
+                ) or "General"
+                section_raw = str(row.get("section", "")).strip()
+                section = (
+                    sanitize_optional_text(section_raw, max_length=50, allow_newlines=False)
+                    if section_raw and section_raw.lower() not in ("nan", "none")
+                    else None
+                )
+
                 year_val = row.get("year")
                 year = int(float(year_val)) if year_val and str(year_val).lower() not in ("nan", "none", "") else 1
+                year = max(1, min(5, year))
                 semester_val = row.get("semester")
-                semester = int(float(semester_val)) if semester_val and str(semester_val).lower() not in ("nan", "none", "") else None
+                semester = (
+                    int(float(semester_val))
+                    if semester_val and str(semester_val).lower() not in ("nan", "none", "")
+                    else None
+                )
                 mentor_val = row.get("mentor_name")
-                mentor = str(mentor_val).strip() if mentor_val and str(mentor_val).lower() not in ("nan", "none", "") else None
-                
-                custom_pass = str(row.get("password", "")).strip()
-                pass_to_hash = custom_pass if custom_pass and custom_pass.lower() not in ("nan", "none", "") else f"spark@{ic}"
+                mentor = (
+                    sanitize_optional_text(str(mentor_val), max_length=255, allow_newlines=False)
+                    if mentor_val and str(mentor_val).lower() not in ("nan", "none", "")
+                    else None
+                )
 
-                users_to_insert.append({
-                    "ic_number": ic,
-                    "password_hash": hash_password(pass_to_hash),
-                    "full_name": full_name,
-                    "email": email if email else None,
-                    "mobile": phone_number if phone_number else None,
-                    "role_id": student_role_id,
-                    "is_active": True,
-                    "is_profile_completed": False,
-                    "must_change_password": True,
-                })
+                custom_pass = str(row.get("password", "")).strip()
+                if custom_pass and custom_pass.lower() not in ("nan", "none", ""):
+                    pass_to_hash = validate_password(custom_pass)
+                else:
+                    pass_to_hash = _generate_temp_password()
+
+                users_to_insert.append(
+                    {
+                        "ic_number": ic,
+                        "password_hash": hash_password(pass_to_hash),
+                        "full_name": full_name,
+                        "email": email,
+                        "mobile": phone_number,
+                        "role_id": student_role_id,
+                        "is_active": True,
+                        "is_profile_completed": False,
+                        "must_change_password": True,
+                    }
+                )
                 batch_meta.append((row_num, row, ic, department, year, semester, mentor, section))
             except Exception as e:
                 error_rows.append({**row, "__row__": row_num, "__error__": str(e)})
@@ -124,14 +182,17 @@ def run_bulk_import(job_id: str, rows: List[Dict[str, Any]], student_role_id: in
             for row_num, row, ic, department, year, semester, mentor, section in batch_meta:
                 uid = ic_to_uid.get(ic)
                 if uid:
-                    students_to_insert.append({
-                        "user_id": uid,
-                        "department": department,
-                        "year": year,
-                        "semester": semester,
-                        "mentor_name": mentor,
-                        "team_id": None,
-                    })
+                    students_to_insert.append(
+                        {
+                            "user_id": uid,
+                            "department": department,
+                            "year": year,
+                            "semester": semester,
+                            "section": section,
+                            "mentor_name": mentor,
+                            "team_id": None,
+                        }
+                    )
                 else:
                     error_rows.append({**row, "__row__": row_num, "__error__": "User insert failed (no ID returned)"})
                     failed_count += 1
@@ -141,41 +202,52 @@ def run_bulk_import(job_id: str, rows: List[Dict[str, Any]], student_role_id: in
                 success_count += len(students_to_insert)
 
         except Exception as e:
-            logger.error(f"Batch insert failed for job {job_id}: {e}")
+            logger.error("Batch insert failed for job %s: %s", job_id, type(e).__name__)
             for row_num, row, ic, *_ in batch_meta:
-                error_rows.append({**row, "__row__": row_num, "__error__": f"Batch error: {str(e)}"})
-                failed_count += len(batch_meta)
+                error_rows.append({**row, "__row__": row_num, "__error__": "Batch insert failed"})
+            failed_count += len(batch_meta)
 
         processed = batch_start + len(batch)
         elapsed = round(time.time() - started_at, 1)
 
-        set_job(job_id, {
+        set_job(
+            job_id,
+            {
+                **get_job(job_id),
+                "status": "processing",
+                "processed": processed + skipped_count + failed_count,
+                "success": success_count,
+                "skipped": skipped_count,
+                "failed": failed_count,
+                "elapsed": elapsed,
+            },
+        )
+
+    elapsed = round(time.time() - started_at, 1)
+    set_job(
+        job_id,
+        {
             **get_job(job_id),
-            "status": "processing",
-            "processed": processed + skipped_count + failed_count,
+            "status": "done",
+            "processed": total,
             "success": success_count,
             "skipped": skipped_count,
             "failed": failed_count,
             "elapsed": elapsed,
-        })
-
-    elapsed = round(time.time() - started_at, 1)
-    set_job(job_id, {
-        **get_job(job_id),
-        "status": "done",
-        "processed": total,
-        "success": success_count,
-        "skipped": skipped_count,
-        "failed": failed_count,
-        "elapsed": elapsed,
-        "error_rows": error_rows,
-    })
-    logger.info(f"Import job {job_id} done: {success_count} ok, {skipped_count} skipped, {failed_count} failed in {elapsed}s")
+            "error_rows": error_rows,
+        },
+    )
+    logger.info("Import job %s done: %s ok, %s skipped, %s failed", job_id, success_count, skipped_count, failed_count)
 
 
-def list_students(page: int, size: int, search: str, department: str, team_id: Optional[int]) -> Dict[str, Any]:
+def list_students(
+    page: int, size: int, search: str, department: str, team_id: Optional[int]
+) -> Dict[str, Any]:
     supabase = get_supabase()
-    query = supabase.table("students").select("*, user:users(*), team:teams!students_team_id_fkey(*)", count="exact")
+    query = supabase.table("students").select(
+        f"{SAFE_STUDENT_SELECT}, user:users({SAFE_USER_SELECT}), team:teams!students_team_id_fkey(*)",
+        count="exact",
+    )
 
     if department:
         query = query.eq("department", department)
@@ -183,37 +255,53 @@ def list_students(page: int, size: int, search: str, department: str, team_id: O
         query = query.eq("team_id", team_id)
 
     res = query.range((page - 1) * size, page * size - 1).execute()
-    students = res.data
+    students = strip_sensitive_fields(res.data or [])
     total = res.count if res.count is not None else 0
 
     if search:
         search_lower = search.lower()
         students = [
-            s for s in students
-            if (s.get("user") and (search_lower in s["user"].get("full_name", "").lower() or search_lower in s["user"].get("ic_number", "").lower()))
+            s
+            for s in students
+            if (
+                s.get("user")
+                and (
+                    search_lower in (s["user"].get("full_name") or "").lower()
+                    or search_lower in (s["user"].get("ic_number") or "").lower()
+                )
+            )
         ]
         total = len(students)
-        students = students[(page - 1) * size: page * size]
+        students = students[(page - 1) * size : page * size]
 
     return {
         "items": students,
         "total": total,
         "page": page,
         "size": size,
-        "pages": math.ceil(total / size) if total else 0
+        "pages": math.ceil(total / size) if total else 0,
     }
 
 
 def list_departments() -> List[str]:
     supabase = get_supabase()
     res = supabase.table("students").select("department").execute()
-    depts = list(set([d["department"] for d in res.data if d.get("department")]))
-    return depts
+    return sorted({d["department"] for d in (res.data or []) if d.get("department")})
 
 
-def get_available_students(page: int, size: int, search: str, department: str, year: Optional[int], section: str, exclude_assigned: bool) -> Dict[str, Any]:
+def get_available_students(
+    page: int,
+    size: int,
+    search: str,
+    department: str,
+    year: Optional[int],
+    section: str,
+    exclude_assigned: bool,
+) -> Dict[str, Any]:
     supabase = get_supabase()
-    query = supabase.table("students").select("*, user:users(*)", count="exact")
+    query = supabase.table("students").select(
+        f"{SAFE_STUDENT_SELECT}, user:users({SAFE_USER_SELECT})", count="exact"
+    )
 
     if department:
         query = query.eq("department", department)
@@ -225,24 +313,23 @@ def get_available_students(page: int, size: int, search: str, department: str, y
         query = query.is_("team_id", "null")
 
     res = query.execute()
-    all_students = res.data or []
+    all_students = strip_sensitive_fields(res.data or [])
 
     filtered_students = []
     search_lower = search.lower().strip()
-    
+
     for s in all_students:
         u = s.get("user")
-        if not u or not u.get("is_active"):
+        if not u or u.get("is_active") is not True:
             continue
-            
+
         if search_lower:
             name = (u.get("full_name") or "").lower()
             ic = (u.get("ic_number") or "").lower()
             email = (u.get("email") or "").lower()
-            
             if search_lower not in name and search_lower not in ic and search_lower not in email:
                 continue
-                
+
         filtered_students.append(s)
 
     total = len(filtered_students)
@@ -253,7 +340,7 @@ def get_available_students(page: int, size: int, search: str, department: str, y
         "total": total,
         "page": page,
         "size": size,
-        "pages": math.ceil(total / size) if total else 0
+        "pages": math.ceil(total / size) if total else 0,
     }
 
 
@@ -263,10 +350,15 @@ def get_self_profile(current_user: dict) -> Dict[str, Any]:
         raise PermissionDeniedError("Only students have a student profile")
     student_id = student_data[0]["id"] if isinstance(student_data, list) else student_data["id"]
     supabase = get_supabase()
-    res = supabase.table("students").select("*, user:users(*), team:teams!students_team_id_fkey(*)").eq("id", student_id).execute()
+    res = (
+        supabase.table("students")
+        .select(f"{SAFE_STUDENT_SELECT}, user:users({SAFE_USER_SELECT}), team:teams!students_team_id_fkey(*)")
+        .eq("id", student_id)
+        .execute()
+    )
     if not res.data:
         raise NotFoundError("Profile not found")
-    return res.data[0]
+    return strip_sensitive_fields(res.data[0])
 
 
 def update_self_profile(current_user: dict, req: StudentUpdate) -> Dict[str, Any]:
@@ -276,26 +368,41 @@ def update_self_profile(current_user: dict, req: StudentUpdate) -> Dict[str, Any
     student_id = student_data[0]["id"] if isinstance(student_data, list) else student_data["id"]
     user_id = current_user["id"]
     supabase = get_supabase()
-    
+
     update_data = req.model_dump(exclude_unset=True)
     student_updates = {}
+    # Students may not alter team_id or is_active themselves
     allowed_keys = {
-        "department", "year", "semester", "resume_url", "resume_data",
-        "linkedin_url", "github_url", "portfolio_url", "skills", "bio", 
-        "achievements", "certifications"
+        "department",
+        "year",
+        "semester",
+        "resume_url",
+        "resume_data",
+        "linkedin_url",
+        "github_url",
+        "portfolio_url",
+        "skills",
+        "bio",
+        "achievements",
+        "certifications",
     }
     for key in allowed_keys:
         if key in update_data:
             student_updates[key] = update_data[key]
-            
+
     if "full_name" in update_data and update_data["full_name"]:
         supabase.table("users").update({"full_name": update_data["full_name"]}).eq("id", user_id).execute()
-        
+
     if student_updates:
         supabase.table("students").update(student_updates).eq("id", student_id).execute()
-        
-    final_res = supabase.table("students").select("*, user:users(*), team:teams!students_team_id_fkey(*)").eq("id", student_id).execute()
-    return final_res.data[0]
+
+    final_res = (
+        supabase.table("students")
+        .select(f"{SAFE_STUDENT_SELECT}, user:users({SAFE_USER_SELECT}), team:teams!students_team_id_fkey(*)")
+        .eq("id", student_id)
+        .execute()
+    )
+    return strip_sensitive_fields(final_res.data[0])
 
 
 def get_import_status(job_id: str) -> Dict[str, Any]:
@@ -317,18 +424,27 @@ def prepare_import_errors(job_id: str) -> str:
         raise NotFoundError("No errors to download")
 
     output = io.StringIO()
-    all_keys = list({k for row in error_rows for k in row.keys()})
+    all_keys = list({k for row in error_rows for k in row.keys() if k != "password"})
     priority = ["__row__", "__error__"]
     fieldnames = priority + [k for k in all_keys if k not in priority]
 
+    sanitized_rows = [
+        {
+            k: escape_csv_cell(str(v) if v is not None else "")
+            for k, v in row.items()
+            if k != "password"
+        }
+        for row in error_rows
+    ]
+
     writer = csv.DictWriter(output, fieldnames=fieldnames)
     writer.writeheader()
-    writer.writerows(error_rows)
+    writer.writerows(sanitized_rows)
     output.seek(0)
     return output.getvalue()
 
 
-def initiate_bulk_import(file_contents: bytes, filename: str, background_tasks) -> str:
+def initiate_bulk_import(file_contents: bytes, filename: str, background_tasks) -> tuple[str, int]:
     try:
         if filename.endswith(".csv"):
             df = pd.read_csv(io.BytesIO(file_contents), dtype=str)
@@ -342,17 +458,19 @@ def initiate_bulk_import(file_contents: bytes, filename: str, background_tasks) 
                 if not all_data:
                     raise ValueError("No tabular data found in PDF")
                 df = pd.DataFrame(all_data[1:], columns=all_data[0])
-        else:
+        elif filename.endswith(".xlsx"):
             df = pd.read_excel(io.BytesIO(file_contents), dtype=str)
-    except Exception as e:
-        raise ValidationError(f"Failed to parse file: {str(e)}")
+        else:
+            raise ValueError("Unsupported file extension")
+    except Exception:
+        raise ValidationError("Failed to parse uploaded file. Please check the file format.")
 
-    df.columns = [str(c).strip().replace('\ufeff', '').lower().replace(" ", "_") for c in df.columns]
+    df.columns = [str(c).strip().replace("\ufeff", "").lower().replace(" ", "_") for c in df.columns]
 
     required_cols = {"ic_number", "full_name", "department", "year"}
     missing = required_cols - set(df.columns)
     if missing:
-        raise ValidationError(f"Missing required columns: {', '.join(sorted(missing))}. Found: {', '.join(df.columns.tolist())}")
+        raise ValidationError(f"Missing required columns: {', '.join(sorted(missing))}")
 
     if len(df) > MAX_ROWS:
         raise ValidationError(f"File contains {len(df)} rows. Maximum allowed is {MAX_ROWS}.")
@@ -368,30 +486,37 @@ def initiate_bulk_import(file_contents: bytes, filename: str, background_tasks) 
 
     job_id = str(uuid.uuid4())
     rows = df.to_dict(orient="records")
-    set_job(job_id, {
-        "job_id": job_id,
-        "status": "processing",
-        "total": len(rows),
-        "processed": 0,
-        "success": 0,
-        "skipped": 0,
-        "failed": 0,
-        "elapsed": 0,
-        "filename": filename,
-        "error_rows": [],
-    })
+    set_job(
+        job_id,
+        {
+            "job_id": job_id,
+            "status": "processing",
+            "total": len(rows),
+            "processed": 0,
+            "success": 0,
+            "skipped": 0,
+            "failed": 0,
+            "elapsed": 0,
+            "filename": filename,
+            "error_rows": [],
+        },
+    )
 
     background_tasks.add_task(run_bulk_import, job_id, rows, student_role_id)
-    
     return job_id, len(rows)
 
 
 def get_student_by_id(student_id: int) -> Dict[str, Any]:
     supabase = get_supabase()
-    res = supabase.table("students").select("*, user:users(*), team:teams!students_team_id_fkey(*)").eq("id", student_id).execute()
+    res = (
+        supabase.table("students")
+        .select(f"{SAFE_STUDENT_SELECT}, user:users({SAFE_USER_SELECT}), team:teams!students_team_id_fkey(*)")
+        .eq("id", student_id)
+        .execute()
+    )
     if not res.data:
         raise NotFoundError("Student not found")
-    return res.data[0]
+    return strip_sensitive_fields(res.data[0])
 
 
 def create_student(req: StudentCreate, current_user: dict) -> Dict[str, Any]:
@@ -399,7 +524,7 @@ def create_student(req: StudentCreate, current_user: dict) -> Dict[str, Any]:
     existing = supabase.table("users").select("id").eq("ic_number", req.ic_number).execute()
     if existing.data:
         raise ValidationError("IC Number already exists")
-        
+
     role_res = supabase.table("roles").select("id").eq("name", "student").execute()
     if not role_res.data:
         raise BusinessLogicError("Student role not found")
@@ -407,10 +532,10 @@ def create_student(req: StudentCreate, current_user: dict) -> Dict[str, Any]:
 
     if req.password:
         password_to_use = req.password
-        must_change = False
-        profile_completed = True
+        must_change = True
+        profile_completed = False
     else:
-        password_to_use = f"spark@{req.ic_number}"
+        password_to_use = _generate_temp_password()
         must_change = True
         profile_completed = False
 
@@ -433,37 +558,46 @@ def create_student(req: StudentCreate, current_user: dict) -> Dict[str, Any]:
         "department": req.department,
         "year": req.year,
         "semester": req.semester,
+        "section": req.section,
         "mentor_name": req.mentor_name,
         "team_id": req.team_id,
     }
     student_res = supabase.table("students").insert(new_student).execute()
     student_id = student_res.data[0]["id"]
 
-    supabase.table("notifications").insert({
-        "user_id": user_id,
-        "title": "Welcome to Spark Innovation Center!",
-        "message": f"Your account has been created. Login with IC: {req.ic_number}. Please change your password on first login.",
-        "notification_type": "welcome",
-    }).execute()
+    supabase.table("notifications").insert(
+        {
+            "user_id": user_id,
+            "title": "Welcome to Spark Innovation Center!",
+            "message": f"Your account has been created. Login with IC: {req.ic_number}. Please change your password on first login.",
+            "notification_type": "welcome",
+        }
+    ).execute()
 
-    supabase.table("activity_logs").insert({
-        "user_id": current_user["id"],
-        "action": "student_created",
-        "entity_type": "student",
-        "entity_id": student_id
-    }).execute()
+    supabase.table("activity_logs").insert(
+        {
+            "user_id": current_user["id"],
+            "action": "student_created",
+            "entity_type": "student",
+            "entity_id": student_id,
+        }
+    ).execute()
 
-    final_res = supabase.table("students").select("*, user:users(*), team:teams!students_team_id_fkey(*)").eq("id", student_id).execute()
-    return final_res.data[0]
+    final_res = (
+        supabase.table("students")
+        .select(f"{SAFE_STUDENT_SELECT}, user:users({SAFE_USER_SELECT}), team:teams!students_team_id_fkey(*)")
+        .eq("id", student_id)
+        .execute()
+    )
+    return strip_sensitive_fields(final_res.data[0])
 
 
 def admin_update_student(student_id: int, req: StudentUpdate) -> Dict[str, Any]:
     supabase = get_supabase()
-    student_res = supabase.table("students").select("*, user:users(*)").eq("id", student_id).execute()
+    student_res = supabase.table("students").select("id, user_id").eq("id", student_id).execute()
     if not student_res.data:
         raise NotFoundError("Student not found")
-    student = student_res.data[0]
-    user_id = student["user_id"]
+    user_id = student_res.data[0]["user_id"]
 
     update_data = req.model_dump(exclude_unset=True)
     user_updates = {}
@@ -482,8 +616,13 @@ def admin_update_student(student_id: int, req: StudentUpdate) -> Dict[str, Any]:
     if student_updates:
         supabase.table("students").update(student_updates).eq("id", student_id).execute()
 
-    final_res = supabase.table("students").select("*, user:users(*), team:teams!students_team_id_fkey(*)").eq("id", student_id).execute()
-    return final_res.data[0]
+    final_res = (
+        supabase.table("students")
+        .select(f"{SAFE_STUDENT_SELECT}, user:users({SAFE_USER_SELECT}), team:teams!students_team_id_fkey(*)")
+        .eq("id", student_id)
+        .execute()
+    )
+    return strip_sensitive_fields(final_res.data[0])
 
 
 def delete_student(student_id: int) -> None:
@@ -501,7 +640,7 @@ def bulk_delete_students(student_ids: List[int]) -> int:
         raise ValidationError("No student IDs provided")
     supabase = get_supabase()
     students = supabase.table("students").select("user_id").in_("id", student_ids).execute()
-    user_ids = [s["user_id"] for s in students.data if s.get("user_id")]
+    user_ids = [s["user_id"] for s in (students.data or []) if s.get("user_id")]
     if not user_ids:
         raise NotFoundError("No matching students found")
     supabase.table("students").delete().in_("id", student_ids).execute()

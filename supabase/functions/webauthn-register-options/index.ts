@@ -1,101 +1,127 @@
-/**
- * webauthn-register-options  (v3 — efficient ic_number lookup, graceful errors)
- *
- * Public endpoint — no JWT required.
- * POST /functions/v1/webauthn-register-options
- * Body: { "session_id": "<uuid>", "ic_number": "IC2024004" }
- */
-import { serve } from 'https://deno.land/std@0.192.0/http/server.ts';
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { corsHeaders } from '../_shared/cors.ts';
-import { generateChallenge, encodeBase64url } from '../_shared/webauthn.ts';
+import { serve } from "https://deno.land/std@0.192.0/http/server.ts";
+import {
+  HttpError,
+  UUID_RE,
+  getServiceClient,
+  getWebAuthnConfig,
+  handleCorsPreflight,
+  jsonResponse,
+  verifyICMSJWT,
+} from "../_shared/auth.ts";
+import { encodeBase64url, generateChallenge } from "../_shared/webauthn.ts";
 
 serve(async (req) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  const preflight = handleCorsPreflight(req);
+  if (preflight) return preflight;
+
+  if (req.method !== "POST") {
+    return jsonResponse({ error: "Method not allowed" }, 405, req);
+  }
 
   try {
-    const { session_id, ic_number } = await req.json();
-    if (!session_id || !ic_number) throw new Error('session_id and ic_number are required');
-
-    const supabase = createClient(
-      Deno.env.get('SUPABASE_URL')!,
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
-    );
-
-    const ic = ic_number.trim().toUpperCase();
-
-    // 1. Efficient lookup — try exact ic_number first, then name
-    let dbUser: any = null;
-
-    const { data: byIc } = await supabase
-      .from('users')
-      .select('id, full_name, ic_number')
-      .ilike('ic_number', ic)
-      .maybeSingle();
-
-    if (byIc) {
-      dbUser = byIc;
-    } else {
-      const { data: byName } = await supabase
-        .from('users')
-        .select('id, full_name, ic_number')
-        .ilike('full_name', ic)
-        .maybeSingle();
-      if (byName) dbUser = byName;
+    const authUser = await verifyICMSJWT(req);
+    if (authUser.role !== "student") {
+      throw new HttpError("Only students can register biometric credentials", 403);
     }
 
-    if (!dbUser) throw new Error(`No student found with ID or name '${ic}'.`);
+    const body = await req.json();
+    const { session_id, ic_number } = body;
 
-    // 2. Resolve student_id
+    if (ic_number !== undefined && ic_number !== null && String(ic_number).trim() !== "") {
+      const submitted = String(ic_number).trim();
+      const matchesIc =
+        authUser.ic_number &&
+        submitted.toUpperCase() === authUser.ic_number.toUpperCase();
+      const matchesName =
+        authUser.full_name &&
+        submitted.toLowerCase() === authUser.full_name.toLowerCase();
+      if (!matchesIc && !matchesName) {
+        throw new HttpError(
+          "You can only register biometrics for your own account",
+          403,
+        );
+      }
+    }
+
+    const supabase = getServiceClient();
+
+    let validatedSessionId: string | null = null;
+    if (session_id !== undefined && session_id !== null && String(session_id).trim() !== "") {
+      if (typeof session_id !== "string" || !UUID_RE.test(session_id)) {
+        throw new HttpError("Valid session_id is required", 400);
+      }
+      const { data: session, error: sessionErr } = await supabase
+        .from("attendance_sessions")
+        .select("id, is_active, expires_at")
+        .eq("id", session_id)
+        .maybeSingle();
+
+      if (sessionErr) {
+        console.error("[webauthn-register-options] Session lookup:", sessionErr.message);
+        throw new HttpError("Database error", 500);
+      }
+      if (!session || !session.is_active || new Date(session.expires_at) < new Date()) {
+        throw new HttpError("Attendance session is invalid, closed, or expired", 400);
+      }
+      validatedSessionId = session.id;
+    }
+
     const { data: student, error: studentErr } = await supabase
-      .from('students')
-      .select('id')
-      .eq('user_id', dbUser.id)
+      .from("students")
+      .select("id")
+      .eq("user_id", authUser.id)
       .maybeSingle();
 
-    if (studentErr) throw new Error(`Database error: ${studentErr.message}`);
-    if (!student) throw new Error('Student profile not found for this user.');
+    if (studentErr) {
+      console.error("[webauthn-register-options] Student lookup:", studentErr.message);
+      throw new HttpError("Database error", 500);
+    }
+    if (!student) {
+      throw new HttpError("Student profile not found for this user.", 404);
+    }
 
-    // 3. Generate and store challenge
     const challenge = generateChallenge();
     const { error: challengeErr } = await supabase
-      .from('webauthn_challenges')
-      .insert({ challenge, student_id: student.id, session_id, purpose: 'register' });
+      .from("webauthn_challenges")
+      .insert({
+        challenge,
+        student_id: student.id,
+        session_id: validatedSessionId,
+        purpose: "register",
+      });
 
-    if (challengeErr) throw new Error(`Could not create challenge: ${challengeErr.message}`);
+    if (challengeErr) {
+      console.error("[webauthn-register-options] Challenge insert:", challengeErr.message);
+      throw new HttpError("Could not create registration challenge", 500);
+    }
 
-    const rpId = Deno.env.get('WEBAUTHN_RP_ID') || 'localhost';
+    const { rpId } = getWebAuthnConfig(req);
 
     const options = {
       challenge,
-      rp: { id: rpId, name: 'ICMS — Innovation Center' },
+      rp: { id: rpId, name: "ICMS — Innovation Center" },
       user: {
         id: encodeBase64url(new TextEncoder().encode(String(student.id))),
-        name: dbUser.ic_number || ic,
-        displayName: dbUser.full_name || 'ICMS Student',
+        name: authUser.ic_number || String(authUser.id),
+        displayName: authUser.full_name || "ICMS Student",
       },
-      pubKeyCredParams: [
-        { alg: -7, type: 'public-key' },   // ES256
-        { alg: -257, type: 'public-key' }, // RS256 fallback
-      ],
+      // Only advertise ES256 (-7) because verifier strictly validates ES256 P-256
+      pubKeyCredParams: [{ alg: -7, type: "public-key" }],
       authenticatorSelection: {
-        authenticatorAttachment: 'platform',
-        userVerification: 'required',
-        residentKey: 'preferred',
+        authenticatorAttachment: "platform",
+        userVerification: "required",
+        residentKey: "preferred",
       },
       timeout: 60000,
-      attestation: 'none',
+      attestation: "none",
     };
 
-    return new Response(JSON.stringify(options), {
-      status: 200,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
-  } catch (err: any) {
-    console.error('[webauthn-register-options]', err.message);
-    return new Response(JSON.stringify({ error: err.message }), {
-      status: 400,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+    return jsonResponse(options, 200, req);
+  } catch (err: unknown) {
+    if (err instanceof HttpError) {
+      return jsonResponse({ error: err.message }, err.status, req);
+    }
+    console.error("[webauthn-register-options] Unexpected error:", err);
+    return jsonResponse({ error: "Internal server error" }, 500, req);
   }
 });

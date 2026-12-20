@@ -7,11 +7,12 @@ from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseUpload
 from fastapi import HTTPException
+from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
 SCOPES = ["https://www.googleapis.com/auth/drive"]
-FOLDER_ID = "1eaDv57T3qb60LEISJcE2kByMd6VUFRwM"
+FOLDER_ID = settings.GOOGLE_DRIVE_FOLDER_ID.strip()
 
 BASE_DIR = Path(__file__).resolve().parents[2]   # backend/
 SERVICE_ACCOUNT_FILE = BASE_DIR / "credentials" / "service-account.json"
@@ -20,9 +21,10 @@ credentials = None
 drive_service = None
 
 try:
-    # 1. Try to load from Environment Variable (for Render deployment)
-    if os.environ.get("GOOGLE_CREDENTIALS_JSON"):
-        creds_info = json.loads(os.environ.get("GOOGLE_CREDENTIALS_JSON"))
+    # 1. Prefer loading from Environment Variable (for Render / Docker deployment)
+    creds_raw = settings.GOOGLE_CREDENTIALS_JSON or os.environ.get("GOOGLE_CREDENTIALS_JSON")
+    if creds_raw:
+        creds_info = json.loads(creds_raw)
         credentials = service_account.Credentials.from_service_account_info(
             creds_info, scopes=SCOPES
         )
@@ -62,8 +64,8 @@ def upload_image_to_drive(img_bytes: bytes, filename: str) -> tuple[str, str]:
     Raises:
         HTTPException on permanent errors or exhaustive failures.
     """
-    if not drive_service:
-        logger.error("Cannot upload to Google Drive: credentials missing")
+    if not drive_service or not FOLDER_ID:
+        logger.error("Cannot upload to Google Drive: credentials or folder ID missing")
         raise HTTPException(status_code=500, detail="Google Drive service misconfigured")
 
     if len(img_bytes) > MAX_FILE_SIZE:
@@ -124,7 +126,7 @@ def upload_image_to_drive(img_bytes: bytes, filename: str) -> tuple[str, str]:
                 logger.error(f"Permanent Google Drive error {status_code}: {e.reason}")
                 raise HTTPException(
                     status_code=500, 
-                    detail=f"Google Drive API rejected the request: {e.reason}"
+                    detail="Storage service rejected the upload request."
                 )
             
             # Transient errors (429, 500, 502, 503, 504) get retried

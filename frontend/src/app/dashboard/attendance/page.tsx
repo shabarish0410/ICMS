@@ -7,7 +7,7 @@ import StudentAttendance from '@/components/attendance/StudentAttendance';
 import { motion } from 'framer-motion';
 
 export default function AttendancePage() {
-  const { user, isAdmin, isStudent } = useAuth();
+  const { user, isStaff, isStudent } = useAuth();
 
   if (!user) {
     return (
@@ -17,8 +17,7 @@ export default function AttendancePage() {
     );
   }
 
-  // Use the existing ICMS role implementation
-  const isFacultyOrAdmin = isAdmin;
+  const isFacultyOrAdmin = isStaff;
   const isUserStudent = isStudent;
 
   return (

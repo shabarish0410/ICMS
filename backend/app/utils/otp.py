@@ -1,4 +1,6 @@
-import random
+import secrets
 
-def generate_otp():
-    return str(random.randint(100000, 999999))
+
+def generate_otp() -> str:
+    """Generate a cryptographically random 6-digit OTP."""
+    return str(secrets.randbelow(900000) + 100000)

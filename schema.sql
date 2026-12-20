@@ -270,17 +270,9 @@ create table otp_verifications (
 -- SEED DATA
 
 -- Insert Roles
-INSERT INTO roles (name, description) VALUES ('admin', 'Full system access');
+INSERT INTO roles (name, description) VALUES ('super_admin', 'Super administrator access');
+INSERT INTO roles (name, description) VALUES ('admin', 'Administrator access');
+INSERT INTO roles (name, description) VALUES ('faculty', 'Faculty access');
 INSERT INTO roles (name, description) VALUES ('student', 'Student access');
 
--- Insert Admin User (Password is 'Admin@123')
-INSERT INTO users (ic_number, password_hash, full_name, email, mobile, role_id, is_active, is_profile_completed, must_change_password)
-VALUES (
-    'IC0000001', 
-    '$2b$12$R.b.5z.5OQ7J5T0e.f45q.E0.kZ.Y0C/M0L/A5G.A0/h0f.e0B.pG',
-    'Dr. Rajesh Kumar', 
-    'admin@spark.edu', 
-    '9876543210', 
-    (SELECT id FROM roles WHERE name = 'admin'), 
-    true, true, false
-);
+-- Create the initial admin account using `python backend/seed_admin.py` (never commit default credentials).
