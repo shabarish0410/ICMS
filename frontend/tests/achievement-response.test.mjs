@@ -43,7 +43,7 @@ test('date formatting safely handles missing and invalid dates', () => {
 
 test('authentication and backend failures remain distinguishable', () => {
   assert.equal(getAchievementRequestStatus({ response: { status: 401 } }), 401);
-  assert.match(getAchievementErrorMessage({ response: { status: 401 } }), /missing or expired/i);
+  assert.match(getAchievementErrorMessage({ response: { status: 401 } }), /session has expired/i);
   assert.match(getAchievementErrorMessage({ response: { status: 403 } }), /not allowed/i);
   assert.equal(
     getAchievementErrorMessage({ response: { status: 500, data: { detail: 'Database unavailable' } } }),
