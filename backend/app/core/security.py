@@ -27,7 +27,7 @@ SAFE_USER_SELECT = (
 SAFE_STUDENT_SELECT = (
     "id, user_id, department, year, semester, section, mentor_name, team_id, "
     "resume_url, resume_data, linkedin_url, github_url, portfolio_url, skills, bio, "
-    "achievements, certifications, face_registered:face_register, face_image_url, created_at, updated_at"
+    "achievements, certifications, created_at, updated_at"
 )
 
 _SENSITIVE_FIELDS = {"password_hash", "face_embedding"}
@@ -58,7 +58,7 @@ def get_role_name(user: Optional[dict]) -> str:
 
 
 def strip_sensitive_fields(data: Any) -> Any:
-    """Recursively remove password_hash and biometric embeddings from API payloads."""
+    """Recursively remove password hashes and stored biometric embeddings from API payloads."""
     if isinstance(data, list):
         return [strip_sensitive_fields(item) for item in data]
     if isinstance(data, dict):

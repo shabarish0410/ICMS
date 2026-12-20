@@ -84,20 +84,6 @@ def authenticate_user(ic_number: str, password: str) -> Dict[str, Any]:
     access_token = create_access_token({"sub": str(user_data["id"]), "role": role_name})
     refresh_token = create_refresh_token({"sub": str(user_data["id"])})
 
-    face_registered = None
-    if role_name == "student":
-        try:
-            student_res = (
-                supabase.table("students")
-                .select("face_registered:face_register")
-                .eq("user_id", user_data["id"])
-                .execute()
-            )
-            if student_res.data:
-                face_registered = bool(student_res.data[0].get("face_registered", False))
-        except Exception as e:
-            logger.warning("Could not fetch face_registered status: %s", type(e).__name__)
-
     logger.info("Login successful for user_id=%s", user_data["id"])
 
     return {
@@ -105,7 +91,6 @@ def authenticate_user(ic_number: str, password: str) -> Dict[str, Any]:
         "refresh_token": refresh_token,
         "is_profile_completed": bool(user_data.get("is_profile_completed")),
         "must_change_password": bool(user_data.get("must_change_password")),
-        "face_registered": face_registered,
     }
 
 

@@ -79,7 +79,6 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
     is_profile_completed: bool = False
     must_change_password: bool = False
-    face_registered: Optional[bool] = None
     requires_2fa: bool = False
     message: Optional[str] = None
     ic_number: Optional[str] = None
