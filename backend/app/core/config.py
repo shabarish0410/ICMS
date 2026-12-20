@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings
@@ -30,8 +31,8 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
     # CORS & Host Security
-    CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
-    TRUSTED_HOSTS: str = "localhost,127.0.0.1"
+    CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000,https://sparkinnovation.vercel.app,https://icms-topaz.vercel.app"
+    TRUSTED_HOSTS: str = "localhost,127.0.0.1,spark-innovation.onrender.com"
 
     # File Upload
     UPLOAD_DIR: str = "uploads"
@@ -105,7 +106,15 @@ class Settings(BaseSettings):
 
     @property
     def trusted_hosts_list(self) -> list[str]:
-        hosts = [h.strip() for h in self.TRUSTED_HOSTS.split(",") if h.strip()]
+        hosts: list[str] = []
+        for raw in self.TRUSTED_HOSTS.split(","):
+            h = raw.strip().strip('"').strip("'").lower()
+            h = h.removeprefix("https://").removeprefix("http://").split("/")[0].split(":")[0]
+            if h and h not in hosts:
+                hosts.append(h)
+        render_host = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "").strip().lower()
+        if render_host and render_host not in hosts:
+            hosts.append(render_host)
         return hosts or ["localhost", "127.0.0.1"]
 
     class Config:
