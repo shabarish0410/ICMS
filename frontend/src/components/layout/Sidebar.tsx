@@ -4,7 +4,6 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
-import { useState } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import {
   LayoutDashboard,
@@ -29,7 +28,7 @@ import {
   UserCircle,
 } from 'lucide-react';
 
-// ─── Menu Definitions ─────────────────────────────────────────────────────────
+// �"?�"?�"? Menu Definitions �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?
 
 const adminGroups = [
   {
@@ -95,7 +94,7 @@ const studentGroups = [
   },
 ];
 
-// ─── Nav Item ─────────────────────────────────────────────────────────────────
+// �"?�"?�"? Nav Item �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?
 function NavItem({
   item,
   collapsed,
@@ -144,9 +143,14 @@ function NavItem({
   );
 }
 
-// ─── Sidebar ──────────────────────────────────────────────────────────────────
-export default function Sidebar() {
-  const [collapsed, setCollapsed] = useState(false);
+// �"?�"?�"? Sidebar �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?
+export default function Sidebar({
+  collapsed,
+  onToggleCollapse,
+}: {
+  collapsed: boolean;
+  onToggleCollapse: () => void;
+}) {
   const pathname = usePathname();
   const { user, isAdmin, logout } = useAuth();
 
@@ -174,7 +178,7 @@ export default function Sidebar() {
       className="fixed top-0 left-0 h-screen z-40 hidden lg:flex flex-col overflow-hidden"
       style={{ backgroundColor: '#0F172A' }}
     >
-      {/* ── Logo ── */}
+      {/* �"?�"? Logo �"?�"? */}
       <div
         className="h-16 flex items-center gap-3 px-4 flex-shrink-0"
         style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}
@@ -204,7 +208,7 @@ export default function Sidebar() {
         </AnimatePresence>
       </div>
 
-      {/* ── Navigation ── */}
+      {/* �"?�"? Navigation �"?�"? */}
       <nav className="flex-1 overflow-y-auto py-4 px-3 space-y-1 scrollbar-hide">
         {groups.map((group, gIdx) => (
           <div key={gIdx} className={gIdx > 0 ? 'mt-3' : ''}>
@@ -231,7 +235,7 @@ export default function Sidebar() {
         ))}
       </nav>
 
-      {/* ── Footer ── */}
+      {/* �"?�"? Footer �"?�"? */}
       <div
         className="flex-shrink-0 p-3 space-y-1"
         style={{ borderTop: '1px solid rgba(255,255,255,0.06)' }}
@@ -245,7 +249,7 @@ export default function Sidebar() {
 
         {/* Collapse toggle */}
         <button
-          onClick={() => setCollapsed(!collapsed)}
+          onClick={onToggleCollapse}
           className={`
             w-full flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium
             text-slate-500 hover:bg-[#1E293B] hover:text-slate-200
@@ -300,7 +304,7 @@ export default function Sidebar() {
                     {user.full_name}
                   </p>
                   <p className="text-[10px] text-slate-400 capitalize truncate">
-                    {user.role?.name?.replace('_', ' ') || '—'}
+                    {user.role?.name?.replace('_', ' ') || '�?"'}
                   </p>
                 </motion.div>
               )}
@@ -327,3 +331,4 @@ export default function Sidebar() {
     </motion.aside>
   );
 }
+

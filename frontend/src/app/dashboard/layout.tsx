@@ -21,6 +21,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const router = useRouter();
   const pathname = usePathname();
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
 
 
   useEffect(() => {
@@ -123,10 +124,17 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0F172A] text-slate-900 dark:text-slate-100 flex flex-col pb-[72px] lg:pb-0">
 
       {/* Sidebar */}
-      <Sidebar />
+      <Sidebar
+        collapsed={isSidebarCollapsed}
+        onToggleCollapse={() => setIsSidebarCollapsed((collapsed) => !collapsed)}
+      />
 
       {/* Main Container */}
-      <div className="lg:pl-[248px] flex-1 flex flex-col">
+      <div
+        className={`flex-1 flex flex-col transition-[padding-left] duration-300 ease-out ${
+          isSidebarCollapsed ? 'lg:pl-[68px]' : 'lg:pl-[248px]'
+        }`}
+      >
         <TopNav onMenuToggle={() => setIsDrawerOpen(true)} />
         <Breadcrumbs />
 
@@ -134,7 +142,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.3 }}
-          className="flex-1 p-6 md:p-8 w-full max-w-7xl mx-auto"
+          className={`flex-1 p-6 md:p-8 w-full ${
+            isSidebarCollapsed ? 'max-w-none' : 'max-w-7xl mx-auto'
+          }`}
         >
           {children}
         </motion.main>
@@ -220,7 +230,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="text-base font-semibold text-white truncate">{user.full_name}</p>
-                    <p className="text-sm text-dark-400 truncate mt-0.5">{user.ic_number} • <span className="text-brand-cyan">{user.role?.name}</span></p>
+                    <p className="text-sm text-dark-400 truncate mt-0.5">{user.ic_number} �?� <span className="text-brand-cyan">{user.role?.name}</span></p>
                   </div>
                 </div>
               )}
@@ -254,3 +264,4 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     </div>
   );
 }
+
