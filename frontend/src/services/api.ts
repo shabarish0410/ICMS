@@ -37,7 +37,11 @@ export const tokenStorage = {
   },
   getRefreshToken: (): string | null => {
     if (typeof window === 'undefined') return null;
-    return localStorage.getItem('refresh_token');
+    try {
+      return usableAccessToken(localStorage.getItem('refresh_token'));
+    } catch {
+      return null;
+    }
   },
   setTokens: (access: string, refresh: string) => {
     if (typeof window === 'undefined') return;
@@ -111,6 +115,11 @@ api.interceptors.request.use(
 let isRefreshing = false;
 let failedQueue: Array<{ resolve: (v: string) => void; reject: (e: any) => void }> = [];
 
+const shouldClearSessionForError = (error: any): boolean => {
+  const status = error?.response?.status;
+  return status === 401 || status === 403;
+};
+
 const processQueue = (error: any, token: string | null = null) => {
   failedQueue.forEach((p) => {
     if (error) {
@@ -140,7 +149,9 @@ api.interceptors.response.use(
     }
     const originalRequest = error.config;
 
-    if (error.response?.status === 401 && originalRequest && !originalRequest._retry) {
+    const requestPath = String(originalRequest?.url || '').split('?')[0];
+    const isLoginRequest = /(?:^|\/)auth\/login\/?$/.test(requestPath);
+    if (error.response?.status === 401 && originalRequest && !originalRequest._retry && !isLoginRequest) {
       if (isRefreshing) {
         // Queue subsequent calls while refresh is in progress
         return new Promise<string>((resolve, reject) => {
@@ -163,6 +174,7 @@ api.interceptors.response.use(
       const refreshToken = tokenStorage.getRefreshToken();
 
       if (!refreshToken) {
+        processQueue(error);
         tokenStorage.clearTokens();
         isRefreshing = false;
         if (typeof window !== 'undefined') {
@@ -176,6 +188,9 @@ api.interceptors.response.use(
           refresh_token: refreshToken,
         });
         const { access_token, refresh_token: new_refresh } = res.data;
+        if (!usableAccessToken(access_token) || !usableAccessToken(new_refresh)) {
+          throw new Error('The authentication service returned an invalid refresh response.');
+        }
         tokenStorage.setTokens(access_token, new_refresh);
 
         processQueue(null, access_token);
@@ -183,8 +198,10 @@ api.interceptors.response.use(
         return api(originalRequest);
       } catch (err) {
         processQueue(err);
-        tokenStorage.clearTokens();
-        if (typeof window !== 'undefined') {
+        if (shouldClearSessionForError(err)) {
+          tokenStorage.clearTokens();
+        }
+        if (shouldClearSessionForError(err) && typeof window !== 'undefined') {
           window.location.href = '/login';
         }
         return Promise.reject(err);
