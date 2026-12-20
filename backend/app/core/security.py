@@ -29,6 +29,10 @@ SAFE_STUDENT_SELECT = (
     "resume_url, resume_data, linkedin_url, github_url, portfolio_url, skills, bio, "
     "achievements, certifications, created_at, updated_at"
 )
+BASE_STUDENT_SELECT = (
+    "id, user_id, department, year, semester, mentor_name, team_id, "
+    "resume_url, created_at, updated_at"
+)
 
 _SENSITIVE_FIELDS = {"password_hash", "face_embedding"}
 
@@ -324,12 +328,24 @@ def get_current_user(token: str = Depends(oauth2_scheme)):
         role_name = role_info.get("name") if isinstance(role_info, dict) else None
 
         if role_name == "student":
-            student_res = (
-                supabase.table("students")
-                .select(SAFE_STUDENT_SELECT)
-                .eq("user_id", uid)
-                .execute()
-            )
+            try:
+                student_res = (
+                    supabase.table("students")
+                    .select(SAFE_STUDENT_SELECT)
+                    .eq("user_id", uid)
+                    .execute()
+                )
+            except Exception as e:
+                logger.warning(
+                    "Extended student profile lookup failed; retrying base columns: %s",
+                    type(e).__name__,
+                )
+                student_res = (
+                    supabase.table("students")
+                    .select(BASE_STUDENT_SELECT)
+                    .eq("user_id", uid)
+                    .execute()
+                )
             user["student"] = student_res.data
 
         user["is_active"] = bool(user.get("is_active", False))
