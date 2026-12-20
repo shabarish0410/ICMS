@@ -20,12 +20,7 @@ export default function LoginPage() {
   const router = useRouter();
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [mounted, setMounted] = useState(false);
   const { register, handleSubmit, formState: { errors } } = useForm<LoginForm>();
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
   
   useEffect(() => {
     if (!isLoading && isAuthenticated) {
@@ -52,8 +47,6 @@ export default function LoginPage() {
       setIsSubmitting(false);
     }
   };
-
-  if (!mounted) return null;
 
   return (
     <div className="min-h-screen flex bg-[#0F172A] overflow-hidden font-sans">
@@ -207,6 +200,11 @@ export default function LoginPage() {
             Don&apos;t have an account?{' '}
             <Link href="/register" className="text-[#2563EB] hover:text-[#1D4ED8] font-medium transition-colors duration-200">
               Register here
+            </Link>
+          </p>
+          <p className="mt-3 text-center text-sm">
+            <Link href="/#about" className="text-[#94A3B8] hover:text-white transition-colors duration-200">
+              Return to Dashboard
             </Link>
           </p>
         </motion.div>

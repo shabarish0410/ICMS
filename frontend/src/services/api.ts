@@ -3,6 +3,11 @@ import axios from 'axios';
 // ─── Token Storage (sync-safe for web, no Capacitor dependency at module level) ──
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 7; // 7 days
 
+const normalizeApiBase = (url: string): string => {
+  const base = url.trim().replace(/\/+$/, '');
+  return base.endsWith('/api') ? base : `${base}/api`;
+};
+
 export const tokenStorage = {
   getToken: (): string | null => {
     if (typeof window === 'undefined') return null;
@@ -32,27 +37,23 @@ export const tokenStorage = {
 const getBaseURL = (): string => {
   if (typeof window === 'undefined') {
     // SSR context - use direct backend URL
-    return process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api';
+    return normalizeApiBase(process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:8000');
   }
 
   // Capacitor native app
   const cap = (window as any).Capacitor;
   if (cap) {
     const apiUrl = process.env.NEXT_PUBLIC_API_URL;
-    if (apiUrl) return apiUrl;
+    if (apiUrl) return normalizeApiBase(apiUrl);
     const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL;
-    if (backendUrl) return `${backendUrl.replace(/\/+$/, '')}/api`;
+    if (backendUrl) return normalizeApiBase(backendUrl);
     const isAndroid = /android/i.test(navigator.userAgent);
     return isAndroid ? 'http://10.0.2.2:8000/api' : 'http://localhost:8000/api';
   }
 
-  // Browser (web)
-  if (process.env.NEXT_PUBLIC_API_URL?.includes('localhost')) {
-    // If local dev, use the Next.js API rewrite proxy to bypass Windows Firewall & CORS
-    return '/api';
-  }
-
-  return process.env.NEXT_PUBLIC_API_URL || 'https://spark-innovation.onrender.com/api';
+  // Web requests use the same-origin Next.js rewrite in development and production.
+  // This avoids CORS differences and keeps the backend host out of browser API calls.
+  return '/api';
 };
 
 const api = axios.create({

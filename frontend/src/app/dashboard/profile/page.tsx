@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from '@/context/AuthContext';
-import { usersAPI } from '@/services/api';
+import { usersAPI, uploadsAPI } from '@/services/api';
 import toast from 'react-hot-toast';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -45,44 +45,114 @@ export default function ProfilePage() {
   const [resumeUrl, setResumeUrl] = useState('');
   
   const [savingProfile, setSavingProfile] = useState(false);
+  const [profileSaveState, setProfileSaveState] = useState<'saved' | 'pending' | 'saving' | 'error'>('saved');
+  const [autosaveRetry, setAutosaveRetry] = useState(0);
+  const lastSavedProfileRef = useRef<string | null>(null);
+  const latestProfileSnapshotRef = useRef('');
+  const saveInFlightRef = useRef(false);
+
+  const profileDraft = {
+    fullName,
+    formEmail,
+    formPhone,
+    bio,
+    skillsStr,
+    linkedin,
+    github,
+    portfolio,
+    resumeUrl,
+  };
+  const profileSnapshot = JSON.stringify(profileDraft);
+
+  useEffect(() => {
+    latestProfileSnapshotRef.current = profileSnapshot;
+  }, [profileSnapshot]);
 
   // Derived array for the tags display in Overview
   const displaySkills = skillsStr.split(',').map(s => s.trim()).filter(Boolean);
 
   useEffect(() => {
     if (user) {
-      setFullName(user.full_name || '');
-      setFormEmail(user.email || '');
-      setFormPhone(user.mobile || '');
-      if (user.student) {
-        setBio(user.student.bio || '');
-        setSkillsStr(user.student.skills ? user.student.skills.join(', ') : '');
-        setLinkedin(user.student.linkedin_url || '');
-        setGithub(user.student.github_url || '');
-        setPortfolio(user.student.portfolio_url || '');
-        setResumeUrl(user.student.resume_url || '');
-      }
+      const initialDraft = {
+        fullName: user.full_name || '',
+        formEmail: user.email || '',
+        formPhone: user.mobile || '',
+        bio: user.student?.bio || '',
+        skillsStr: user.student?.skills ? user.student.skills.join(', ') : '',
+        linkedin: user.student?.linkedin_url || '',
+        github: user.student?.github_url || '',
+        portfolio: user.student?.portfolio_url || '',
+        resumeUrl: user.student?.resume_url || '',
+      };
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- initialize form fields when async auth context resolves.
+      setFullName(initialDraft.fullName);
+      setFormEmail(initialDraft.formEmail);
+      setFormPhone(initialDraft.formPhone);
+      setBio(initialDraft.bio);
+      setSkillsStr(initialDraft.skillsStr);
+      setLinkedin(initialDraft.linkedin);
+      setGithub(initialDraft.github);
+      setPortfolio(initialDraft.portfolio);
+      setResumeUrl(initialDraft.resumeUrl);
+      setAvatarUrl(user.avatar_url || '');
+      setBannerUrl(localStorage.getItem(`profile_banner_${user.id}`) || '');
+      lastSavedProfileRef.current = JSON.stringify(initialDraft);
+      setProfileSaveState('saved');
     }
-  }, [user]);
+  }, [user?.id]);
 
-  const handleSaveProfileAssets = (e: React.FormEvent) => {
+  const handleVisualFileChange = (target: 'avatar' | 'banner') => async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      toast.error('Choose an image file');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error('Image size must be less than 5 MB');
+      return;
+    }
+
+    try {
+      const response = await uploadsAPI.upload(file);
+      const imageUrl = response.data.file_url;
+      if (target === 'avatar') setAvatarUrl(imageUrl);
+      else setBannerUrl(imageUrl);
+      toast.success('Image uploaded. Save visuals to apply it.');
+    } catch (err: any) {
+      toast.error(err.response?.data?.detail || 'Image upload failed');
+    }
+  };
+
+  const handleSaveProfileAssets = async (e: React.FormEvent) => {
     e.preventDefault();
-    const safeAv = avatarUrl.trim() ? sanitizeUrl(avatarUrl, { allowDataImage: true }) : '';
-    const safeBn = bannerUrl.trim() ? sanitizeUrl(bannerUrl, { allowDataImage: true }) : '';
+    const safeAv = avatarUrl.trim() ? sanitizeUrl(avatarUrl) : '';
+    const safeBn = bannerUrl.trim() ? sanitizeUrl(bannerUrl) : '';
     if ((avatarUrl.trim() && !safeAv) || (bannerUrl.trim() && !safeBn)) {
       toast.error('Please enter valid http:// or https:// image URLs');
       return;
     }
-    setAvatarUrl(safeAv || '');
+    try {
+      await usersAPI.update(user!.id, { avatar_url: safeAv || null });
+      setAvatarUrl(safeAv || '');
+      await refreshUser();
+    } catch (err: any) {
+      toast.error(err.response?.data?.detail || 'Could not save profile picture');
+      return;
+    }
     setBannerUrl(safeBn || '');
+    if (safeBn) localStorage.setItem(`profile_banner_${user!.id}`, safeBn);
+    else localStorage.removeItem(`profile_banner_${user!.id}`);
     setShowEditModal(false);
-    toast.success('Visuals updated');
+    toast.success('Profile visuals saved');
   };
 
-  const handleSaveProfile = async () => {
-    if (!user) return;
+  const handleSaveProfile = useCallback(async (showToast = false) => {
+    if (!user || saveInFlightRef.current) return;
     if (!fullName.trim()) {
-      toast.error('Full Name is required');
+      setProfileSaveState('error');
+      if (showToast) toast.error('Full Name is required');
       return;
     }
     const urlFields = [
@@ -93,11 +163,16 @@ export default function ProfilePage() {
     ] as const;
     for (const [label, val] of urlFields) {
       if (val.trim() && !sanitizeUrl(val, { allowRelative: false })) {
-        toast.error(`${label} must start with https:// or http://`);
+        setProfileSaveState('error');
+        if (showToast) toast.error(`${label} must start with https:// or http://`);
         return;
       }
     }
+    const submittedSnapshot = profileSnapshot;
+    saveInFlightRef.current = true;
     setSavingProfile(true);
+    setProfileSaveState('saving');
+    let saved = false;
     try {
       await usersAPI.update(user.id, {
         full_name: fullName.trim(),
@@ -119,14 +194,39 @@ export default function ProfilePage() {
         });
       }
 
+      lastSavedProfileRef.current = submittedSnapshot;
+      saved = true;
       await refreshUser();
-      toast.success('Your changes have been saved');
+      if (latestProfileSnapshotRef.current === submittedSnapshot) {
+        setProfileSaveState('saved');
+      } else {
+        setProfileSaveState('pending');
+      }
+      if (showToast) toast.success('Your changes have been saved');
     } catch (err: any) {
-      toast.error(err.response?.data?.detail || 'Failed to save changes');
+      setProfileSaveState('error');
+      if (showToast) toast.error(err.response?.data?.detail || 'Failed to save changes');
     } finally {
+      saveInFlightRef.current = false;
       setSavingProfile(false);
+      if (saved && latestProfileSnapshotRef.current !== lastSavedProfileRef.current) {
+        setAutosaveRetry((attempt) => attempt + 1);
+      }
     }
-  };
+  }, [
+    user, fullName, formEmail, formPhone, bio, skillsStr, linkedin, github,
+    portfolio, resumeUrl, profileSnapshot, refreshUser,
+  ]);
+
+  useEffect(() => {
+    if (!user || lastSavedProfileRef.current === null || profileSnapshot === lastSavedProfileRef.current) return;
+
+    setProfileSaveState('pending');
+    const timer = window.setTimeout(() => {
+      void handleSaveProfile();
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [user, profileSnapshot, autosaveRetry, handleSaveProfile]);
 
   const renderTabs = () => (
     <div className="flex gap-2 overflow-x-auto scrollbar-hide pb-2 border-b border-dark-100 dark:border-white/10 mb-6 mt-4 px-4">
@@ -438,9 +538,15 @@ export default function ProfilePage() {
                 </>
               )}
 
-              <div className="pt-6 border-t border-dark-100 dark:border-white/10 flex justify-end">
+              <div className="pt-6 border-t border-dark-100 dark:border-white/10 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-dark-400" aria-live="polite">
+                  {profileSaveState === 'saving' && 'Saving changes…'}
+                  {profileSaveState === 'pending' && 'Changes will save automatically'}
+                  {profileSaveState === 'saved' && 'All profile changes saved'}
+                  {profileSaveState === 'error' && 'Could not save yet. Check the fields or use Save Profile Changes.'}
+                </p>
                 <button
-                  onClick={handleSaveProfile}
+                  onClick={() => void handleSaveProfile(true)}
                   disabled={savingProfile}
                   className="btn-primary"
                 >
@@ -540,7 +646,7 @@ export default function ProfilePage() {
                     <div className="flex gap-3 items-center mb-3">
                       <label className="btn-secondary cursor-pointer py-2 px-4 text-sm flex items-center gap-2">
                         <Upload className="w-4 h-4" /> Upload from device
-                        <input type="file" accept="image/*" className="hidden" />
+                        <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={handleVisualFileChange('avatar')} />
                       </label>
                       {avatarUrl && (
                         <button 
@@ -569,7 +675,7 @@ export default function ProfilePage() {
                     <div className="flex gap-3 items-center mb-3">
                       <label className="btn-secondary cursor-pointer py-2 px-4 text-sm flex items-center gap-2">
                         <Upload className="w-4 h-4" /> Upload from device
-                        <input type="file" accept="image/*" className="hidden" />
+                        <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={handleVisualFileChange('banner')} />
                       </label>
                       {bannerUrl && (
                         <button 

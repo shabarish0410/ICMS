@@ -101,6 +101,12 @@ class Settings(BaseSettings):
     @property
     def cors_origins_list(self) -> list[str]:
         origins = [origin.strip().rstrip("/") for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
+        # Keep the deployed SPARK portal allowed even when Render overrides CORS_ORIGINS.
+        required_origins = (
+            "https://sparkinnovation.vercel.app",
+            "https://icms-topaz.vercel.app",
+        )
+        origins.extend(origin for origin in required_origins if origin not in origins)
         # Never permit wildcard CORS when credentials or auth headers are used
         return [o for o in origins if o != "*"]
 

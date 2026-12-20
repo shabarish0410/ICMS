@@ -10,8 +10,31 @@ function extractOrigin(rawUrl, fallback) {
   }
 }
 
+function normalizeApiBase(rawUrl) {
+  const base = rawUrl.trim().replace(/\/+$/, '');
+  return base.endsWith('/api') ? base : `${base}/api`;
+}
+
+function isLoopbackUrl(rawUrl) {
+  try {
+    return ['localhost', '127.0.0.1', '0.0.0.0'].includes(new URL(rawUrl).hostname);
+  } catch {
+    return false;
+  }
+}
+
+const configuredBackendApiUrl = process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_BACKEND_URL;
+const defaultBackendApiUrl = isProd
+  ? 'https://spark-innovation.onrender.com/api'
+  : 'http://127.0.0.1:8000/api';
+const backendApiUrl = normalizeApiBase(
+  configuredBackendApiUrl && !(isProd && isLoopbackUrl(configuredBackendApiUrl))
+    ? configuredBackendApiUrl
+    : defaultBackendApiUrl
+);
+
 const apiOrigin = extractOrigin(
-  process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_BACKEND_URL || 'http://127.0.0.1:8000',
+  backendApiUrl,
   'http://127.0.0.1:8000'
 );
 const supabaseOrigin = extractOrigin(
@@ -79,13 +102,21 @@ const nextConfig = {
           ];
         },
         async rewrites() {
-          const backendApiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000/api';
-          return [
-            {
-              source: '/api/:path*',
-              destination: `${backendApiUrl}/:path*`,
-            },
-          ];
+          return {
+            beforeFiles: [
+              {
+                source: '/',
+                destination: '/spark-site/index.html',
+              },
+            ],
+            afterFiles: [
+              {
+                source: '/api/:path*',
+                destination: `${backendApiUrl}/:path*`,
+              },
+            ],
+            fallback: [],
+          };
         },
       }
     : {}),

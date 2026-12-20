@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion } from 'framer-motion';
 import { achievementsAPI, uploadsAPI } from '@/services/api';
 import toast from 'react-hot-toast';
@@ -20,11 +20,7 @@ export default function AchievementsTab() {
   
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    fetchAchievements();
-  }, []);
-
-  const fetchAchievements = async () => {
+  const fetchAchievements = useCallback(async () => {
     try {
       setLoading(true);
       const res = await achievementsAPI.listMy();
@@ -34,7 +30,12 @@ export default function AchievementsTab() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => void fetchAchievements(), 0);
+    return () => window.clearTimeout(timer);
+  }, [fetchAchievements]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {

@@ -1,9 +1,12 @@
+import logging
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field, field_validator
 
 from app.core.exceptions import BusinessLogicError, NotFoundError, ValidationError
 from app.core.sanitization import sanitize_optional_text, sanitize_text, validate_safe_url
 from app.core.supabase import get_supabase
+
+logger = logging.getLogger("icms.achievements")
 
 
 class AchievementCreate(BaseModel):
@@ -82,14 +85,17 @@ def create_achievement(req: AchievementCreate, current_user: dict) -> Dict[str, 
     if not res.data:
         raise BusinessLogicError("Failed to save achievement.")
 
-    supabase.table("notifications").insert(
-        {
-            "user_id": current_user["id"],
-            "title": "Submission Received",
-            "message": f"Your achievement/certification '{req.title}' has been submitted and is pending review.",
-            "notification_type": "info",
-        }
-    ).execute()
+    try:
+        supabase.table("notifications").insert(
+            {
+                "user_id": current_user["id"],
+                "title": "Submission Received",
+                "message": f"Your achievement/certification '{req.title}' has been submitted and is pending review.",
+                "notification_type": "info",
+            }
+        ).execute()
+    except Exception as exc:
+        logger.warning("Could not create achievement submission notification: %s", type(exc).__name__)
 
     return res.data[0]
 
@@ -107,6 +113,20 @@ def list_my_achievements(current_user: dict) -> List[Dict[str, Any]]:
         .select("*")
         .eq("student_id", student_id)
         .order("created_at", desc=True)
+        .execute()
+    )
+    return res.data or []
+
+
+def list_public_approved_achievements(limit: int = 12) -> List[Dict[str, Any]]:
+    """Return only approved, non-identifying achievement fields for the public showcase."""
+    supabase = get_supabase()
+    res = (
+        supabase.table("student_achievements")
+        .select("id, title, description, issuer, issue_date, reviewed_at")
+        .eq("status", "Approved")
+        .order("reviewed_at", desc=True)
+        .limit(limit)
         .execute()
     )
     return res.data or []

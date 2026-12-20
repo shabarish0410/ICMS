@@ -1,11 +1,14 @@
 from datetime import datetime, timezone
+import logging
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, field_validator
 
 from app.core.exceptions import BusinessLogicError, NotFoundError, ValidationError
 from app.core.sanitization import sanitize_optional_text
-from app.core.security import SAFE_STUDENT_SELECT, strip_sensitive_fields
+from app.core.security import strip_sensitive_fields
 from app.core.supabase import get_supabase
+
+logger = logging.getLogger("icms.admin_achievements")
 
 
 class AchievementReview(BaseModel):
@@ -22,7 +25,7 @@ def list_all_achievements(status: Optional[str], current_user: dict) -> List[Dic
     supabase = get_supabase()
 
     query = supabase.table("student_achievements").select(
-        f"*, student:students({SAFE_STUDENT_SELECT}, user:users(id, full_name, ic_number, email))"
+        "*, student:students(id, user_id, user:users(id, full_name, ic_number, email))"
     )
 
     if status:
@@ -71,13 +74,16 @@ def review_achievement(
     if req.status == "Rejected":
         notification_msg += f" Reason: {req.rejection_reason}"
 
-    supabase.table("notifications").insert(
-        {
-            "user_id": student_user_id,
-            "title": f"Submission {req.status}",
-            "message": notification_msg,
-            "notification_type": "info" if req.status == "Approved" else "warning",
-        }
-    ).execute()
+    try:
+        supabase.table("notifications").insert(
+            {
+                "user_id": student_user_id,
+                "title": f"Submission {req.status}",
+                "message": notification_msg,
+                "notification_type": "info" if req.status == "Approved" else "warning",
+            }
+        ).execute()
+    except Exception as exc:
+        logger.warning("Could not create achievement review notification: %s", type(exc).__name__)
 
     return res.data[0]

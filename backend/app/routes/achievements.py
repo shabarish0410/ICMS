@@ -3,10 +3,15 @@ from app.core.security import require_roles
 from app.services.achievement_service import (
     AchievementCreate, AchievementUpdate, 
     create_achievement, list_my_achievements, 
+    list_public_approved_achievements,
     update_achievement, delete_achievement
 )
 
 router = APIRouter(prefix="/api/achievements", tags=["Achievements"])
+
+@router.get("/public/approved")
+def route_list_public_approved_achievements(limit: int = 12):
+    return list_public_approved_achievements(max(1, min(limit, 24)))
 
 @router.post("/", status_code=201)
 def route_create_achievement(req: AchievementCreate, current_user: dict = Depends(require_roles("student"))):

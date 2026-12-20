@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { adminAchievementsAPI } from '@/services/api';
 import toast from 'react-hot-toast';
@@ -17,11 +17,7 @@ export default function AdminAchievementsPage() {
   const [rejectionReason, setRejectionReason] = useState('');
   const [isReviewing, setIsReviewing] = useState(false);
 
-  useEffect(() => {
-    fetchSubmissions();
-  }, [filterStatus]);
-
-  const fetchSubmissions = async () => {
+  const fetchSubmissions = useCallback(async () => {
     try {
       setLoading(true);
       const params: any = {};
@@ -35,7 +31,12 @@ export default function AdminAchievementsPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [filterStatus]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => void fetchSubmissions(), 0);
+    return () => window.clearTimeout(timer);
+  }, [fetchSubmissions]);
 
   const handleReview = async (status: string) => {
     if (!selectedSubmission) return;
