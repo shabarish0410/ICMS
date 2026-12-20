@@ -55,7 +55,7 @@ export function getAchievementErrorMessage(error: unknown): string {
   const status = requestError.response?.status;
 
   if (status === 401) return 'Your session has expired. Sign in again to view your achievements.';
-  if (status === 403) return 'Your account is not allowed to view student achievements.';
+  if (status === 403) return 'Your account is not allowed to submit achievements.';
 
   const detail = requestError.response?.data?.detail;
   if (typeof detail === 'string' && detail.trim()) return detail;
