@@ -40,6 +40,7 @@ export default function AchievementsTab() {
   const {
     data: achievements = [],
     isPending: loading,
+    isFetching,
     isError,
     error,
     refetch,
@@ -153,23 +154,6 @@ export default function AchievementsTab() {
     );
   }
 
-  if (loading) {
-    return <div className="p-8 flex justify-center" role="status" aria-label="Loading achievements"><Loader2 className="w-8 h-8 animate-spin text-brand-indigo" /></div>;
-  }
-
-  if (isError) {
-    return (
-      <div className="glass-card p-8 text-center flex flex-col items-center gap-3" role="alert">
-        <AlertCircle className="w-9 h-9 text-red-500" />
-        <h3 className="text-lg font-bold text-dark-900 dark:text-white">Could not load achievements</h3>
-            <p className="text-sm text-dark-500 dark:text-dark-400">{getAchievementErrorMessage(error)}</p>
-        <button type="button" onClick={() => void refetch()} className="btn-primary mt-2">
-          Try again
-        </button>
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-6 w-full">
       <div className="flex justify-between items-center bg-dark-50 dark:bg-white/5 p-6 rounded-2xl border border-dark-200 dark:border-white/10">
@@ -226,7 +210,21 @@ export default function AchievementsTab() {
       )}
 
       <div className="space-y-4">
-        {achievements.length === 0 ? (
+        {loading ? (
+          <div className="glass-card p-8 flex justify-center" role="status" aria-label="Loading achievements">
+            <Loader2 className="w-8 h-8 animate-spin text-brand-indigo" />
+          </div>
+        ) : isError ? (
+          <div className="glass-card p-8 text-center flex flex-col items-center gap-3" role="alert">
+            <AlertCircle className="w-9 h-9 text-red-500" />
+            <h3 className="text-lg font-bold text-dark-900 dark:text-white">Could not load achievements</h3>
+            <p className="text-sm text-dark-500 dark:text-dark-400">{getAchievementErrorMessage(error)}</p>
+            <button type="button" onClick={() => void refetch()} disabled={isFetching} className="btn-primary mt-2">
+              {isFetching && <Loader2 className="w-4 h-4 animate-spin" />}
+              {isFetching ? 'Trying again�?�' : 'Try again'}
+            </button>
+          </div>
+        ) : achievements.length === 0 ? (
           <div className="glass-card p-12 text-center flex flex-col items-center">
             <FileText className="w-12 h-12 text-dark-300 mb-4" />
             <h4 className="text-lg font-bold text-dark-900 dark:text-white">No achievements yet</h4>
