@@ -48,10 +48,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Handle both raw user object and { success: true, user: {...} } formats
       const userData = res.data.success && res.data.user ? res.data.user : res.data;
       setUser(userData);
-    } catch {
-      // Token invalid/expired — clear everything
-      setUser(null);
-      tokenStorage.clearTokens();
+    } catch (error) {
+      const status = (error as { response?: { status?: number } })?.response?.status;
+      const permanentAuthFailure = status === 401 || status === 403;
+
+      if (permanentAuthFailure) {
+        setUser(null);
+        tokenStorage.clearTokens();
+      } else {
+        // Keep tokens on temporary backend/network failures so a later retry can recover.
+        console.error('Could not refresh the current user profile.', { status });
+      }
     } finally {
       setIsLoading(false);
     }
