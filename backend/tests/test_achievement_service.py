@@ -30,6 +30,18 @@ class FakeQuery:
         self.calls.append((self.table_name, "order", column, desc))
         return self
 
+    def insert(self, values):
+        self.calls.append((self.table_name, "insert", values))
+        return self
+
+    def update(self, values):
+        self.calls.append((self.table_name, "update", values))
+        return self
+
+    def delete(self):
+        self.calls.append((self.table_name, "delete"))
+        return self
+
     def execute(self):
         if self.failure:
             raise self.failure
@@ -89,6 +101,33 @@ class AchievementServiceTests(unittest.TestCase):
         with patch.object(achievement_service, "get_supabase", return_value=db):
             with self.assertRaises(NotFoundError):
                 achievement_service.list_my_achievements({"id": 123})
+
+    def test_create_uses_authenticated_student_mapping_and_pending_status(self):
+        db = FakeSupabase(student_rows=[{"id": 41}], achievement_rows=[{"id": 5, "title": "Award"}])
+        request = achievement_service.AchievementCreate(title="Award")
+
+        with patch.object(achievement_service, "get_supabase", return_value=db):
+            achievement_service.create_achievement(request, {"id": 123})
+
+        insert = next(call[2] for call in db.calls if call[0] == "student_achievements" and call[1] == "insert")
+        self.assertEqual(insert["student_id"], 41)
+        self.assertEqual(insert["status"], "Pending")
+        self.assertIn(("students", "eq", "user_id", 123), db.calls)
+
+    def test_update_and_delete_mutations_remain_scoped_to_authenticated_student(self):
+        row = {"id": 5, "student_id": 41, "title": "Award", "status": "Pending"}
+        db = FakeSupabase(student_rows=[{"id": 41}], achievement_rows=[row])
+        request = achievement_service.AchievementUpdate(title="Updated Award")
+
+        with patch.object(achievement_service, "get_supabase", return_value=db):
+            achievement_service.update_achievement(5, request, {"id": 123})
+            achievement_service.delete_achievement(5, {"id": 123})
+
+        mutation_filters = [
+            call for call in db.calls
+            if call[0] == "student_achievements" and call[1] == "eq"
+        ]
+        self.assertGreaterEqual(mutation_filters.count(("student_achievements", "eq", "student_id", 41)), 4)
 
     def test_unexpected_database_response_is_a_server_error(self):
         db = FakeSupabase(student_rows=[{"id": 41}], achievement_rows={"items": []})
