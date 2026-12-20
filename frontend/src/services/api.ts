@@ -396,11 +396,16 @@ export const usersAPI = {
 
 
 // ─── Achievements & Certifications API ───────────────────────────────────────
+const achievementAuthConfig = () => {
+  const token = tokenStorage.getToken();
+  return token ? { headers: { Authorization: `Bearer ${token}` } } : {};
+};
+
 export const achievementsAPI = {
-  upload: (data: any) => api.post('/achievements/', data),
-  listMy: () => api.get('/achievements/'),
-  update: (id: number, data: any) => api.put(`/achievements/${id}`, data),
-  delete: (id: number) => api.delete(`/achievements/${id}`),
+  upload: (data: any) => api.post('/achievements/', data, achievementAuthConfig()),
+  listMy: () => api.get('/achievements/', achievementAuthConfig()),
+  update: (id: number, data: any) => api.put(`/achievements/${id}`, data, achievementAuthConfig()),
+  delete: (id: number) => api.delete(`/achievements/${id}`, achievementAuthConfig()),
 };
 
 // ─── Admin Achievements API ──────────────────────────────────────────────────
