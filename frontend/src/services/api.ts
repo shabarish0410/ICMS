@@ -11,7 +11,24 @@ const normalizeApiBase = (url: string): string => {
 export const tokenStorage = {
   getToken: (): string | null => {
     if (typeof window === 'undefined') return null;
-    return localStorage.getItem('access_token');
+    try {
+      const storedToken = localStorage.getItem('access_token');
+      if (storedToken && storedToken !== 'undefined' && storedToken !== 'null') return storedToken;
+    } catch {
+      // Fall back to the access-token cookie if localStorage is unavailable.
+    }
+
+    const cookie = document.cookie
+      .split('; ')
+      .find((entry) => entry.startsWith('access_token='));
+    if (!cookie) return null;
+
+    const value = cookie.slice('access_token='.length);
+    try {
+      return decodeURIComponent(value) || null;
+    } catch {
+      return value || null;
+    }
   },
   getRefreshToken: (): string | null => {
     if (typeof window === 'undefined') return null;
