@@ -89,7 +89,7 @@ def authenticate_user(ic_number: str, password: str) -> Dict[str, Any]:
         try:
             student_res = (
                 supabase.table("students")
-                .select("face_registered")
+                .select("face_registered:face_register")
                 .eq("user_id", user_data["id"])
                 .execute()
             )

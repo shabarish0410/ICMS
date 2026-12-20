@@ -27,7 +27,7 @@ SAFE_USER_SELECT = (
 SAFE_STUDENT_SELECT = (
     "id, user_id, department, year, semester, section, mentor_name, team_id, "
     "resume_url, resume_data, linkedin_url, github_url, portfolio_url, skills, bio, "
-    "achievements, certifications, face_registered, face_image_url, created_at, updated_at"
+    "achievements, certifications, face_registered:face_register, face_image_url, created_at, updated_at"
 )
 
 _SENSITIVE_FIELDS = {"password_hash", "face_embedding"}
