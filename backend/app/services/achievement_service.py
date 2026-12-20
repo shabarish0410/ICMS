@@ -110,12 +110,20 @@ def list_my_achievements(current_user: dict) -> List[Dict[str, Any]]:
 
     res = (
         supabase.table("student_achievements")
-        .select("*")
+        .select(
+            "id, student_id, title, description, issuer, issue_date, certificate_url, "
+            "status, rejection_reason, created_at, reviewed_by, reviewed_at"
+        )
         .eq("student_id", student_id)
         .order("created_at", desc=True)
         .execute()
     )
-    return res.data or []
+    if res.data is None:
+        return []
+    if not isinstance(res.data, list):
+        logger.error("Achievement list returned an unexpected response type: %s", type(res.data).__name__)
+        raise BusinessLogicError("Achievement service returned an invalid response.", status_code=500)
+    return res.data
 
 
 def list_public_approved_achievements(limit: int = 12) -> List[Dict[str, Any]]:
@@ -159,7 +167,15 @@ def update_achievement(
     if not update_data:
         return existing.data[0]
 
-    res = supabase.table("student_achievements").update(update_data).eq("id", achievement_id).execute()
+    res = (
+        supabase.table("student_achievements")
+        .update(update_data)
+        .eq("id", achievement_id)
+        .eq("student_id", student_id)
+        .execute()
+    )
+    if not res.data:
+        raise NotFoundError("Achievement not found.")
     return res.data[0]
 
 
@@ -184,4 +200,13 @@ def delete_achievement(achievement_id: int, current_user: dict) -> None:
     if existing.data[0]["status"] != "Pending":
         raise ValidationError("Cannot delete a submission that is already reviewed.")
 
-    supabase.table("student_achievements").delete().eq("id", achievement_id).execute()
+    res = (
+        supabase.table("student_achievements")
+        .delete()
+        .eq("id", achievement_id)
+        .eq("student_id", student_id)
+        .execute()
+    )
+    if not res.data:
+        raise NotFoundError("Achievement not found.")
+

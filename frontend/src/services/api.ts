@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-// ─── Token Storage (sync-safe for web, no Capacitor dependency at module level) ──
+// �"?�"?�"? Token Storage (sync-safe for web, no Capacitor dependency at module level) �"?�"?
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 7; // 7 days
 
 const normalizeApiBase = (url: string): string => {
@@ -8,12 +8,17 @@ const normalizeApiBase = (url: string): string => {
   return base.endsWith('/api') ? base : `${base}/api`;
 };
 
+const usableAccessToken = (value: string | null | undefined): string | null => {
+  const token = value?.trim();
+  return token && token !== 'undefined' && token !== 'null' ? token : null;
+};
+
 export const tokenStorage = {
   getToken: (): string | null => {
     if (typeof window === 'undefined') return null;
     try {
-      const storedToken = localStorage.getItem('access_token');
-      if (storedToken && storedToken !== 'undefined' && storedToken !== 'null') return storedToken;
+      const storedToken = usableAccessToken(localStorage.getItem('access_token'));
+      if (storedToken) return storedToken;
     } catch {
       // Fall back to the access-token cookie if localStorage is unavailable.
     }
@@ -25,9 +30,9 @@ export const tokenStorage = {
 
     const value = cookie.slice('access_token='.length);
     try {
-      return decodeURIComponent(value) || null;
+      return usableAccessToken(decodeURIComponent(value));
     } catch {
-      return value || null;
+      return usableAccessToken(value);
     }
   },
   getRefreshToken: (): string | null => {
@@ -50,7 +55,7 @@ export const tokenStorage = {
   },
 };
 
-// ─── Base URL ─────────────────────────────────────────────────────────────────
+// �"?�"?�"? Base URL �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?
 const getBaseURL = (): string => {
   if (typeof window === 'undefined') {
     // SSR context - use direct backend URL
@@ -79,14 +84,14 @@ const api = axios.create({
   timeout: 60000,
 });
 
-// ─── Request Interceptor — SYNCHRONOUS token read (no async, no race condition) ─
+// �"?�"?�"? Request Interceptor �?" SYNCHRONOUS token read (no async, no race condition) �"?
 api.interceptors.request.use(
   (config) => {
     // Keep browser traffic on the Vercel origin so its /api rewrite can proxy
     // requests with the user's auth token. The native app still talks to the
     // backend directly.
     if (typeof window !== 'undefined' && !(window as any).Capacitor) {
-      config.baseURL = '/api';
+      config.baseURL = new URL('/api', window.location.origin).toString();
     }
 
     const token = tokenStorage.getToken();
@@ -102,7 +107,7 @@ api.interceptors.request.use(
   (error) => Promise.reject(error)
 );
 
-// ─── Response Interceptor — handle 401 & token refresh ───────────────────────
+// �"?�"?�"? Response Interceptor �?" handle 401 & token refresh �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?
 let isRefreshing = false;
 let failedQueue: Array<{ resolve: (v: string) => void; reject: (e: any) => void }> = [];
 
@@ -192,7 +197,7 @@ api.interceptors.response.use(
   }
 );
 
-// ─── Auth API ────────────────────────────────────────────────────────────────
+// �"?�"?�"? Auth API �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?
 export const authAPI = {
   login: (data: { ic_number: string; password: string }) =>
     api.post('/auth/login', data),
@@ -214,7 +219,7 @@ export const authAPI = {
   register: (data: any) => api.post('/auth/register', data),
 };
 
-// ─── Dashboard API ───────────────────────────────────────────────────────────
+// �"?�"?�"? Dashboard API �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?
 export const dashboardAPI = {
   admin: () => api.get('/dashboard/admin'),
   student: () => api.get('/dashboard/student'),
@@ -225,7 +230,7 @@ export const dashboardAPI = {
   departmentChart: () => api.get('/dashboard/charts/department-distribution'),
 };
 
-// ─── Attendance QR API ───────────────────────────────────────────────────────
+// �"?�"?�"? Attendance QR API �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?
 export const attendanceAPI = {
   getSession: (sessionId: string) => api.get(`/attendance/session/${sessionId}`),
   getRecords: (sessionId: string) => api.get(`/attendance/session/${sessionId}/records`),
@@ -239,7 +244,7 @@ export const attendanceAPI = {
   }) => api.post('/attendance/session/create', data),
   closeSession: (sessionId: string) => api.post(`/attendance/session/${sessionId}/close`),
 
-  // ── Reporting ──────────────────────────────────────────────────────────────
+  // �"?�"? Reporting �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?
   getSessions: (params: { date?: string; section?: string; subject?: string }) =>
     api.get('/attendance/report/sessions', { params }),
 
@@ -252,7 +257,7 @@ export const attendanceAPI = {
   getSubjectSummary: (params: { month: number; year: number; section?: string }) =>
     api.get('/attendance/report/subject-summary', { params }),
 
-  // ── Student (identity derived from JWT on server) ──────────────────────────
+  // �"?�"? Student (identity derived from JWT on server) �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?
   getMyAttendance: (params: { month: number; year: number; date?: string }) =>
     api.get('/attendance/report/my', { params }),
 
@@ -260,7 +265,7 @@ export const attendanceAPI = {
     api.get('/attendance/report/my/subjects', { params }),
 };
 
-// ─── Students API ────────────────────────────────────────────────────────────
+// �"?�"?�"? Students API �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?
 export const studentsAPI = {
   list: (params?: Record<string, any>) => api.get('/students', { params }),
   available: (params?: Record<string, any>) => api.get('/students/available', { params }),
@@ -281,7 +286,7 @@ export const studentsAPI = {
   updateSelfProfile: (data: any) => api.put('/students/profile/self', data),
 };
 
-// ─── Teams API ───────────────────────────────────────────────────────────────
+// �"?�"?�"? Teams API �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?
 export const teamsAPI = {
   list: (params?: Record<string, any>) => api.get('/teams', { params }),
   get: (id: number) => api.get(`/teams/${id}`),
@@ -298,7 +303,7 @@ export const teamsAPI = {
   },
 };
 
-// ─── Projects API ────────────────────────────────────────────────────────────
+// �"?�"?�"? Projects API �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?
 export const projectsAPI = {
   list: (params?: Record<string, any>) => api.get('/projects', { params }),
   get: (id: number) => api.get(`/projects/${id}`),
@@ -312,7 +317,7 @@ export const projectsAPI = {
     api.put(`/projects/${projectId}/submissions/${submissionId}/review`, data),
 };
 
-// ─── Dynamic Forms API ───────────────────────────────────────────────────────
+// �"?�"?�"? Dynamic Forms API �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?
 export const formsAPI = {
   list: (params?: Record<string, any>) => api.get('/forms', { params }),
   get: (id: number) => api.get(`/forms/${id}`),
@@ -324,14 +329,14 @@ export const formsAPI = {
     api.get(`/forms/${formId}/responses`, { params }),
 };
 
-// ─── Weekly Reports API ──────────────────────────────────────────────────────
+// �"?�"?�"? Weekly Reports API �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?
 export const weeklyReportsAPI = {
   list: (params?: Record<string, any>) => api.get('/weekly-reports', { params }),
   submit: (data: any) => api.post('/weekly-reports', data),
   review: (id: number, data: any) => api.put(`/weekly-reports/${id}/review`, data),
 };
 
-// ─── Announcements API ───────────────────────────────────────────────────────
+// �"?�"?�"? Announcements API �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?
 export const announcementsAPI = {
   list: (params?: Record<string, any>) => api.get('/announcements', { params }),
   create: (data: any) => api.post('/announcements', data),
@@ -339,7 +344,7 @@ export const announcementsAPI = {
   delete: (id: number) => api.delete(`/announcements/${id}`),
 };
 
-// ─── Meetings API ────────────────────────────────────────────────────────────
+// �"?�"?�"? Meetings API �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?
 export const meetingsAPI = {
   list: (params?: Record<string, any>) => api.get('/meetings', { params }),
   get: (id: number) => api.get(`/meetings/${id}`),
@@ -351,7 +356,7 @@ export const meetingsAPI = {
 
 
 
-// ─── Uploads API ─────────────────────────────────────────────────────────────
+// �"?�"?�"? Uploads API �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?
 export const uploadsAPI = {
   upload: (file: File) => {
     const formData = new FormData();
@@ -362,7 +367,7 @@ export const uploadsAPI = {
   },
 };
 
-// ─── Events API ──────────────────────────────────────────────────────────────
+// �"?�"?�"? Events API �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?
 export const eventsAPI = {
   list: (params?: Record<string, any>) => api.get('/events', { params }),
   get: (id: number) => api.get(`/events/${id}`),
@@ -372,7 +377,7 @@ export const eventsAPI = {
   register: (id: number) => api.post(`/events/${id}/register`),
 };
 
-// ─── Notifications API ───────────────────────────────────────────────────────
+// �"?�"?�"? Notifications API �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?
 export const notificationsAPI = {
   list: (params?: Record<string, any>) => api.get('/notifications', { params }),
   unreadCount: () => api.get('/notifications/unread-count'),
@@ -380,7 +385,7 @@ export const notificationsAPI = {
   markAllRead: () => api.put('/notifications/read-all'),
 };
 
-// ─── Users API ──────────────────────────────────────────────────────────────
+// �"?�"?�"? Users API �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?
 export const usersAPI = {
   list: (params?: Record<string, any>) => api.get('/users', { params }),
   get: (id: number) => api.get(`/users/${id}`),
@@ -402,7 +407,7 @@ export const usersAPI = {
 
 
 
-// ─── Achievements & Certifications API ───────────────────────────────────────
+// �"?�"?�"? Achievements & Certifications API �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?
 const achievementAuthConfig = () => {
   const token = tokenStorage.getToken();
   return token ? { headers: { Authorization: `Bearer ${token}` } } : {};
@@ -415,14 +420,14 @@ export const achievementsAPI = {
   delete: (id: number) => api.delete(`/achievements/${id}`, achievementAuthConfig()),
 };
 
-// ─── Admin Achievements API ──────────────────────────────────────────────────
+// �"?�"?�"? Admin Achievements API �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?
 export const adminAchievementsAPI = {
   listAll: (params?: Record<string, any>) => api.get('/admin/achievements/', { params }),
   review: (id: number, status: string, rejection_reason?: string) =>
     api.put(`/admin/achievements/${id}/review`, { status, rejection_reason }),
 };
 
-// ─── Exports API ─────────────────────────────────────────────────────────────
+// �"?�"?�"? Exports API �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?
 export const exportsAPI = {
   students: () => api.get('/exports/students', { responseType: 'blob' }),
   attendance: (eventId?: number) => api.get('/exports/attendance', { params: { event_id: eventId }, responseType: 'blob' }),
@@ -431,3 +436,4 @@ export const exportsAPI = {
 };
 
 export default api;
+
