@@ -8,6 +8,7 @@ const config: CapacitorConfig = {
     androidScheme: 'https',
     allowNavigation: [
       'icms-topaz.vercel.app',
+      'sparkinnovation.vercel.app',
       '*.supabase.co',
     ],
   },
