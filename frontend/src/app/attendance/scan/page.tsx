@@ -1,4 +1,5 @@
 'use client';
+import PortalShell from '@/components/PortalShell';
 import React, { useState, useEffect, useRef, Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -318,14 +319,12 @@ function ScanAttendanceContent() {
 
   if (!sessionId) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900 p-4">
-        <div className="text-center text-gray-500">Invalid session link. Please scan a valid QR code.</div>
-      </div>
+      <PortalShell section="Attendance" photo="G7.jpeg"><h2>Scan your QR code</h2><p>Use the code displayed in class to open an active attendance session.</p></PortalShell>
     );
   }
 
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center bg-gray-50 dark:bg-gray-900 p-4">
+    <PortalShell section="Attendance" photo="G7.jpeg">
       <div className="w-full max-w-md bg-white dark:bg-gray-800 rounded-xl shadow-lg border border-gray-200 dark:border-gray-700 overflow-hidden">
 
         {/* Header */}
@@ -493,7 +492,7 @@ function ScanAttendanceContent() {
           )}
         </div>
       </div>
-    </div>
+    </PortalShell>
   );
 }
 

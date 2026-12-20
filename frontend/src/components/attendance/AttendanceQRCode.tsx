@@ -18,23 +18,24 @@ export default function AttendanceQRCode({ sessionId }: { sessionId: string }) {
   }, [sessionId]);
 
   return (
-    <div className="flex flex-col items-center justify-center p-4 bg-white rounded-lg shadow-sm">
-      <div className="bg-white p-4 rounded-xl border border-gray-100 shadow-sm">
+    <div className="flex flex-col items-center justify-center w-full max-w-full p-1 sm:p-3 bg-white rounded-lg shadow-sm">
+      <div className="bg-white w-full max-w-[290px] p-2 sm:p-4 rounded-xl border border-gray-100 shadow-sm">
         {scanUrl ? (
           <QRCodeSVG
             value={scanUrl}
             size={256}
+            style={{width:'100%', height:'auto'}}
             level="H"
             includeMargin={true}
           />
         ) : (
-          <div className="w-64 h-64 flex items-center justify-center">
+          <div className="w-full aspect-square flex items-center justify-center">
             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
           </div>
         )}
       </div>
       {scanUrl && (
-        <p className="text-xs text-gray-400 mt-3 break-all max-w-[260px] text-center">
+        <p className="text-xs text-gray-600 mt-3 break-all w-full max-w-[260px] text-center">
           {scanUrl}
         </p>
       )}

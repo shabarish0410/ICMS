@@ -3,7 +3,7 @@
 import { useAuth } from '@/context/AuthContext';
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
-import { dashboardAPI } from '@/services/api';
+import { attendanceAPI, dashboardAPI } from '@/services/api';
 import { motion } from 'framer-motion';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -15,8 +15,7 @@ import { Doughnut, Bar } from 'react-chartjs-2';
 import {
   GraduationCap, Users2, FolderKanban, Clock,
   UserCheck, UserX, Megaphone, Video, ClipboardList,
-  CheckCircle, AlertCircle, ArrowRight, Sparkles, Server,
-  TrendingUp, TrendingDown, Minus
+  CheckCircle, AlertCircle, ArrowRight, Server
 } from 'lucide-react';
 import { useTheme } from 'next-themes';
 
@@ -56,22 +55,6 @@ function AnimatedNumber({ value }: { value: number }) {
   return <>{count}</>;
 }
 
-// ─── Trend Chip ───────────────────────────────────────────────────────────────
-function TrendChip({ value, label }: { value: number; label?: string }) {
-  if (value === 0) return (
-    <span className="flex items-center gap-1 text-xs text-dark-400 font-medium">
-      <Minus className="w-3 h-3" /> No change
-    </span>
-  );
-  const isUp = value > 0;
-  return (
-    <span className={`flex items-center gap-1 text-xs font-semibold ${isUp ? 'text-brand-emerald' : 'text-brand-red'}`}>
-      {isUp ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
-      {isUp ? '+' : ''}{value}% {label || 'this month'}
-    </span>
-  );
-}
-
 // ─── Admin Dashboard ──────────────────────────────────────────────────────────
 function AdminDashboard() {
   const router = useRouter();
@@ -94,6 +77,15 @@ function AdminDashboard() {
     queryFn: () => dashboardAPI.departmentChart()
   });
 
+  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' });
+  const attendance = useQuery({
+    queryKey: ['attendance-sessions', today],
+    queryFn: async () => (await attendanceAPI.getSessions({date: today})).data as {
+      subject_name: string; section: string; record_count: number;
+    }[],
+    staleTime: 60000,
+  });
+
   if (isLoading) return <DashboardSkeleton />;
 
   const s = stats?.data;
@@ -106,59 +98,49 @@ function AdminDashboard() {
     {
       label: 'Total Students', value: s?.total_students || 0,
       icon: GraduationCap, color: 'text-brand-indigo', bg: 'bg-brand-indigo/10',
-      link: '/dashboard/students', trend: 8
+      link: '/dashboard/students'
     },
     {
       label: 'Active Teams', value: s?.total_teams || 0,
       icon: Users2, color: 'text-brand-cyan', bg: 'bg-brand-cyan/10',
-      link: '/dashboard/teams', trend: 3
+      link: '/dashboard/teams'
     },
     {
       label: 'Active Projects', value: s?.active_projects || 0,
       icon: FolderKanban, color: 'text-brand-purple', bg: 'bg-brand-purple/10',
-      link: '/dashboard/projects', trend: 12
+      link: '/dashboard/projects'
     },
     {
       label: 'Completed', value: s?.completed_projects || 0,
       icon: CheckCircle, color: 'text-brand-emerald', bg: 'bg-brand-emerald/10',
-      link: '/dashboard/projects', trend: 5
+      link: '/dashboard/projects'
     },
     {
       label: 'Pending Reviews', value: s?.pending_reviews || 0,
       icon: AlertCircle, color: 'text-brand-amber', bg: 'bg-brand-amber/10',
-      link: '/dashboard/weekly-reports', trend: -2, sub: 'Action required'
+      link: '/dashboard/weekly-reports', sub: 'Action required'
     },
     {
       label: 'Upcoming Meetings', value: s?.upcoming_meetings || 0,
       icon: Video, color: 'text-brand-red', bg: 'bg-brand-red/10',
-      link: '/dashboard/meetings', trend: 0
+      link: '/dashboard/meetings'
     },
   ];
 
-  // Mock attendance bar data (replace with real API when available)
+  const sessions = attendance.data || [];
   const attendanceBarData = {
-    labels: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
-    datasets: [
-      {
-        label: 'Present',
-        data: [42, 38, 45, 50, 44, 28],
-        backgroundColor: theme === 'dark' ? 'rgba(99,102,241,0.7)' : 'rgba(99,102,241,0.85)',
-        borderRadius: 6,
-        borderSkipped: false,
-      },
-      {
-        label: 'Absent',
-        data: [8, 12, 5, 0, 6, 22],
-        backgroundColor: theme === 'dark' ? 'rgba(239,68,68,0.4)' : 'rgba(239,68,68,0.6)',
-        borderRadius: 6,
-        borderSkipped: false,
-      },
-    ],
+    labels: sessions.map(row => [row.subject_name, row.section || '']),
+    datasets: [{
+      label: 'Check-ins',
+      data: sessions.map(row => row.record_count),
+      backgroundColor: theme === 'dark' ? '#65b8fa' : '#064b91',
+      maxBarThickness: 44,
+    }],
   };
 
   const chartTooltipStyle = {
-    backgroundColor: theme === 'dark' ? '#1E293B' : '#FFFFFF',
-    titleColor: theme === 'dark' ? '#fff' : '#0F172A',
+    backgroundColor: theme === 'dark' ? '#132844' : '#FFFFFF',
+    titleColor: theme === 'dark' ? '#fff' : '#0b1930',
     bodyColor: theme === 'dark' ? '#cbd5e1' : '#475569',
     borderColor: theme === 'dark' ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)',
     borderWidth: 1,
@@ -173,29 +155,27 @@ function AdminDashboard() {
         initial={{ opacity: 0, y: -8 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.3, ease: 'easeOut' }}
-        className="card p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-5 relative overflow-hidden"
+        className="card overview p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-5 relative overflow-hidden"
       >
         <div>
+          <div className="eyebrow">Dashboard</div>
           <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tracking-tight">
-            {greeting}, {firstName} 👋
+            {greeting}, <em>{firstName}</em>
           </h1>
           <p className="text-slate-500 dark:text-slate-400 mt-1.5 text-sm max-w-xl leading-relaxed">
-            Here's your institution overview. Everything's running smoothly today.
+            Students, teams and projects at a glance.
           </p>
-        </div>
-        <div className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-green-50 dark:bg-green-950/30 border border-green-100 dark:border-green-900/50 text-sm font-semibold text-green-700 dark:text-green-400 shrink-0">
-          <Server className="w-4 h-4" />
-          All systems operational
         </div>
       </motion.div>
 
       {/* ── Stat Cards Grid ── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+      <div className="metrics grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
         {statCards.map((card, i) => (
           <motion.div
             key={card.label}
             {...fadeUp}
             transition={{ delay: i * 0.05, duration: 0.3 }}
+            role="link" tabIndex={0} onKeyDown={e => { if (e.key === "Enter") router.push(card.link); }}
             onClick={() => router.push(card.link)}
             className="card p-5 cursor-pointer group flex flex-col justify-between xl:col-span-2 last:xl:col-span-2 hover:shadow-md"
           >
@@ -214,7 +194,7 @@ function AdminDashboard() {
             </div>
 
             <div className="flex items-center justify-between mt-5 pt-4 border-t border-slate-100 dark:border-slate-800">
-              <TrendChip value={card.trend} />
+              <span className="text-xs font-semibold text-blue-700 dark:text-blue-200">View details</span>
               <ArrowRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-600 transition-colors" />
             </div>
           </motion.div>
@@ -232,14 +212,18 @@ function AdminDashboard() {
         >
           <div className="flex items-center justify-between mb-6">
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              Weekly Attendance
+              Session check-ins
             </h3>
             <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-100 dark:bg-blue-900/30 dark:text-blue-400 dark:border-blue-800">
-              This Week
+              Today · IST
             </span>
           </div>
           <div className="h-[260px]">
-            <Bar
+            {!sessions.length ? (
+              <p role="status" className="grid h-full place-items-center text-sm text-dark-500">
+                {attendance.isError ? 'Could not load attendance.' : attendance.isLoading ? 'Loading sessions…' : 'No attendance sessions today.'}
+              </p>
+            ) : <Bar
               data={attendanceBarData}
               options={{
                 responsive: true,
@@ -253,11 +237,11 @@ function AdminDashboard() {
                   y: {
                     grid: { color: theme === 'dark' ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.05)' },
                     border: { display: false },
-                    ticks: { stepSize: 10 },
+                    beginAtZero: true, ticks: { precision: 0 },
                   },
                 },
               }}
-            />
+            />}
           </div>
         </motion.div>
 
@@ -337,19 +321,6 @@ function StudentDashboard() {
   if (isLoading) return <DashboardSkeleton />;
   const d = data?.data;
 
-  const aiInsights = [
-    {
-      title: 'Attendance Notice',
-      message: 'Your attendance is strong. Keep it up to maintain your perfect record.',
-      type: 'success',
-    },
-    {
-      title: 'Upcoming Meeting',
-      message: 'You have a mentor sync tomorrow. Make sure your project updates are ready.',
-      type: 'warning',
-    },
-  ];
-
   return (
     <div className="space-y-6">
       {/* ── Welcome Banner ── */}
@@ -357,42 +328,28 @@ function StudentDashboard() {
         initial={{ opacity: 0, y: -8 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.3, ease: 'easeOut' }}
-        className="card p-7 relative overflow-hidden"
+        className="card overview p-7 relative overflow-hidden"
       >
-        <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tracking-tight">
-          Welcome back, {d?.user?.full_name?.split(' ')[0] || 'Student'} 👋
+        <div className="eyebrow">Dashboard</div>
+          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tracking-tight">
+          Welcome back, <em>{d?.user?.full_name?.split(' ')[0] || 'Student'}</em>
         </h1>
         <p className="text-slate-500 dark:text-slate-400 mt-1.5 text-sm max-w-xl leading-relaxed">
-          Here is your summary for today. Keep up the great work!
+          Check your attendance, projects and upcoming events.
         </p>
       </motion.div>
 
-      {/* ── AI Insights ── */}
-      <motion.div
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.1 }}
-        className="grid grid-cols-1 md:grid-cols-2 gap-4"
-      >
-        {aiInsights.map((insight, idx) => (
-          <div
-            key={idx}
-            className="flex items-start gap-4 p-5 rounded-2xl bg-white dark:bg-white/5 border border-dark-100 dark:border-white/5 shadow-sm"
-          >
-            <div className={`p-2.5 rounded-xl flex-shrink-0 ${
-              insight.type === 'success'
-                ? 'bg-brand-emerald/10 text-brand-emerald'
-                : 'bg-brand-amber/10 text-brand-amber'
-            }`}>
-              <Sparkles className="w-5 h-5" />
-            </div>
-            <div>
-              <h4 className="text-sm font-semibold text-dark-900 dark:text-white">{insight.title}</h4>
-              <p className="text-xs text-dark-500 dark:text-dark-300 mt-1 leading-relaxed">{insight.message}</p>
-            </div>
-          </div>
+      <nav aria-label="Student shortcuts" className="grid grid-cols-2 gap-3">
+        {[
+          { label: 'Attendance', href: '/dashboard/attendance', Icon: UserCheck },
+          { label: 'Weekly report', href: '/dashboard/weekly-reports', Icon: ClipboardList },
+        ].map(({ label, href, Icon }) => (
+          <button key={href} onClick={() => router.push(href)}
+            className="flex items-center justify-center gap-2 rounded-2xl bg-blue-100 px-2 py-4 text-sm font-semibold text-blue-900 hover:bg-blue-200 dark:bg-blue-900 dark:text-blue-100">
+            <Icon className="h-5 w-5" /> {label}
+          </button>
         ))}
-      </motion.div>
+      </nav>
 
       {/* ── Quick Stats Grid ── */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -432,7 +389,7 @@ function StudentDashboard() {
             <AnimatedNumber value={d?.pending_forms || 0} />
           </p>
           <p className="text-xs text-amber-700 dark:text-amber-500 mt-4 font-semibold group-hover:translate-x-1 transition-transform">
-            Action Required →
+            {d?.pending_forms > 0 ? 'Action required →' : 'View forms →'}
           </p>
         </motion.div>
 

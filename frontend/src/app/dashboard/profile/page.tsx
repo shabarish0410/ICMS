@@ -290,7 +290,7 @@ export default function ProfilePage() {
             style={{ 
               background: sanitizeUrl(bannerUrl, { allowDataImage: true })
                 ? `url("${sanitizeUrl(bannerUrl, { allowDataImage: true })}") center/cover no-repeat`
-                : 'linear-gradient(135deg, #6366f1 0%, #3b82f6 100%)' 
+                : 'linear-gradient(110deg, #062e62 0%, #064b91 92%, #ff7414 92%)'
             }}
           />
           <button 
@@ -714,7 +714,7 @@ export default function ProfilePage() {
                               bannerUrl === url ? 'border-brand-indigo' : 'border-transparent'
                             }`}
                             style={{ 
-                              background: url ? `url(${url}) center/cover no-repeat` : 'linear-gradient(135deg, #6366f1 0%, #3b82f6 100%)'
+                              background: url ? `url(${url}) center/cover no-repeat` : 'linear-gradient(110deg, #062e62 0%, #064b91 92%, #ff7414 92%)'
                             }} 
                           />
                         ))}

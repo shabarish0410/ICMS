@@ -1,5 +1,4 @@
 import React, { useState, useEffect } from 'react';
-import Particles from './components/Particles';
 import Navbar from './components/Navbar';
 import Hero from './components/Hero';
 import AboutSection from './components/AboutSection';
@@ -13,7 +12,7 @@ export default function App() {
 
   useEffect(() => {
     const handleScroll = () => {
-      const sections = ['hero', 'about', 'gallery'];
+      const sections = ['hero', 'about', 'programs', 'gallery', 'contact'];
       let current = 'hero';
 
       sections.forEach((id) => {
@@ -46,22 +45,6 @@ export default function App() {
 
   return (
     <div className="app-root">
-      {/* Full-Website WebGL Particle Background Animation */}
-      <div style={{ position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh', zIndex: 1, pointerEvents: 'none' }}>
-        <Particles
-          particleColors={["#024D91", "#ff5500", "#4d9fff"]}
-          particleCount={350}
-          particleSpread={10}
-          speed={0.3}
-          particleBaseSize={150}
-          particleHoverFactor={2.5}
-          moveParticlesOnHover={true}
-          alphaParticles={true}
-          disableRotation={false}
-          sizeRandomness={1.2}
-        />
-      </div>
-      
       <Navbar onOpenLogin={openPortal} activeSection={activeSection} />
 
       <main>

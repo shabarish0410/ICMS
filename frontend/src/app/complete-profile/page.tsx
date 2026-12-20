@@ -1,5 +1,6 @@
 'use client';
 
+import PortalShell from '@/components/PortalShell';
 import { useState, useEffect, Suspense } from 'react';
 import { useForm } from 'react-hook-form';
 import { motion } from 'framer-motion';
@@ -134,20 +135,8 @@ function CompleteProfileContent() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-6 py-12 bg-gradient-to-br from-dark-50 to-primary-50 dark:from-dark-900 dark:to-dark-950">
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="w-full max-w-lg"
-      >
-        <div className="flex items-center gap-3 mb-8">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary-500 to-primary-700 flex items-center justify-center">
-            <Cpu className="w-5 h-5 text-white" />
-          </div>
-          <span className="text-xl font-bold text-dark-900 dark:text-white">Spark</span>
-        </div>
-
-        {/* Step indicators */}
+    <PortalShell section="Account setup" photo="G4.jpg">
+{/* Step indicators */}
         <div className="flex items-center gap-4 mb-8">
           <div className={`flex items-center gap-2 text-sm font-medium ${step === 'password' ? 'text-primary-600' : 'text-green-600'}`}>
             <div className={`w-8 h-8 rounded-full flex items-center justify-center text-white text-sm ${step === 'password' ? 'bg-primary-600' : 'bg-green-500'}`}>
@@ -164,7 +153,7 @@ function CompleteProfileContent() {
           </div>
         </div>
 
-        <div className="bg-white dark:bg-dark-800 rounded-2xl p-8 shadow-xl border border-dark-200 dark:border-dark-700">
+        <div className="setup-fields">
           {step === 'password' && (
             <div>
               <h2 className="text-xl font-bold text-dark-900 dark:text-white mb-2">Change Your Password</h2>
@@ -346,8 +335,7 @@ function CompleteProfileContent() {
             </div>
           )}
         </div>
-      </motion.div>
-    </div>
+    </PortalShell>
   );
 }
 

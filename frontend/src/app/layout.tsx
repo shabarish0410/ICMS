@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import { Inter, Poppins, Space_Grotesk } from 'next/font/google';
 import './globals.css';
+import './identity.css';
 import Providers from '@/context/Providers';
 
 const inter = Inter({ subsets: ['latin'], variable: '--font-inter' });
@@ -10,12 +11,10 @@ const spaceGrotesk = Space_Grotesk({ subsets: ['latin'], variable: '--font-space
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   viewportFit: 'cover',
   themeColor: [
     { media: '(prefers-color-scheme: light)', color: '#ffffff' },
-    { media: '(prefers-color-scheme: dark)', color: '#0f172a' },
+    { media: '(prefers-color-scheme: dark)', color: '#062e62' },
   ],
 };
 

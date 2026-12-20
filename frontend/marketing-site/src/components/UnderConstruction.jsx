@@ -1,3 +1,4 @@
+import Brand from './Brand'
 import React from 'react';
 
 export default function UnderConstruction({ onBack }) {
@@ -6,7 +7,7 @@ export default function UnderConstruction({ onBack }) {
       <div className="construction-card">
         {/* Brand Header */}
         <div className="construction-brand">
-          <img src="/Logo.jpeg" alt="SPARK Logo" className="construction-logo" />
+          <Brand className="construction-logo" />
           <div className="construction-brand-text">
             <span className="construction-brand-name">SPARK</span>
             <span className="construction-brand-sub">Innovation Centre · SBIT</span>

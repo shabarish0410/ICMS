@@ -75,7 +75,7 @@ A full-stack, enterprise-grade application for managing the Spark Innovation Cen
 | **Backend** | FastAPI, Python 3.12, Pydantic v2 |
 | **ORM** | SQLAlchemy 2.0 |
 | **Database** | PostgreSQL 16 (Docker) / SQLite (local dev) |
-| **Auth** | JWT (python-jose), bcrypt (passlib) |
+| **Auth** | JWT (PyJWT), bcrypt |
 | **Deploy** | Docker, Docker Compose |
 
 ---

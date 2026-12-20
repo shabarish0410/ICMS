@@ -35,7 +35,7 @@ def admin_dashboard(current_user: dict) -> dict:
         return supabase.table("weekly_reports").select("id", count="exact").eq("status", "submitted").execute()
 
     def q_form_submissions():
-        return supabase.table("form_submissions").select("id", count="exact").eq("status", "submitted").execute()
+        return supabase.table("form_responses").select("id", count="exact").eq("status", "Completed").execute()
 
     def q_meetings():
         return supabase.table("meetings").select("id", count="exact").gte("date", now_utc).execute()
@@ -125,10 +125,10 @@ def student_dashboard(current_user: dict) -> dict:
         return res.data[0] if res.data else None
 
     def q_forms_total():
-        return supabase.table("dynamic_forms").select("id", count="exact").eq("is_active", True).execute()
+        return supabase.table("forms").select("id,status,publish_date,close_date").eq("status", "Published").execute()
 
     def q_forms_submitted():
-        return supabase.table("form_submissions").select("id", count="exact").eq("user_id", user_id).execute()
+        return supabase.table("form_responses").select("form_id").eq("student_id", student_id or -1).execute()
 
     def q_meeting_invites():
         return supabase.table("meeting_invites").select("meeting_id").eq("user_id", user_id).execute()
@@ -164,8 +164,9 @@ def student_dashboard(current_user: dict) -> dict:
         f_notifs = ex.submit(q_notifications)
         f_report = ex.submit(q_latest_report)
 
-    pending_forms = f_forms_total.result().count or 0
-    submitted_forms = f_forms_sub.result().count or 0
+    from app.services.form_service import _is_form_currently_open
+    open_ids = {row["id"] for row in f_forms_total.result().data if _is_form_currently_open(row)}
+    submitted_ids = {row["form_id"] for row in f_forms_sub.result().data}
 
     invites = f_invites.result().data or []
     upcoming_meetings = 0
@@ -182,7 +183,7 @@ def student_dashboard(current_user: dict) -> dict:
         "project": f_project.result(),
         "attendance_percentage": 0.0,
         "weekly_progress": f_report.result(),
-        "pending_forms": max(0, pending_forms - submitted_forms),
+        "pending_forms": len(open_ids - submitted_ids),
         "upcoming_meetings": upcoming_meetings,
         "recent_notifications": f_notifs.result().data or [],
     }

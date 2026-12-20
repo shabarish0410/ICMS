@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { useQuery, useMutation } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useParams, useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { formsAPI, uploadsAPI } from '@/services/api';
@@ -12,7 +12,8 @@ import { sanitizeUrl } from '@/lib/sanitize';
 export default function FillFormPage() {
   const { id } = useParams();
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, isAdmin } = useAuth();
+  const client = useQueryClient();
   
   const [answers, setAnswers] = useState<any>({});
   const [uploadingFields, setUploadingFields] = useState<Record<string, boolean>>({});
@@ -25,14 +26,16 @@ export default function FillFormPage() {
   const submitMutation = useMutation({
     mutationFn: (payload: any) => formsAPI.submit(Number(id), payload),
     onSuccess: () => {
+      client.invalidateQueries({queryKey:['forms']});
+      client.invalidateQueries({queryKey:['student-dashboard']});
       toast.success('Response submitted successfully!');
       router.push('/dashboard/forms');
     },
-    onError: (err: any) => toast.error(err.response?.data?.detail || 'Failed to submit response')
+    onError: (err: any) => toast.error(typeof err.response?.data?.detail === 'string' ? err.response.data.detail : 'Check your answers and try again.')
   });
 
   const handleFileChange = async (qId: number, file?: File) => {
-    if (!file) return;
+    if (!file || isAdmin) return;
     const ext = file.name.toLowerCase().split('.').pop() || '';
     const allowedExt = new Set(['pdf', 'jpg', 'jpeg', 'png', 'webp', 'doc', 'docx', 'xlsx', 'csv']);
     if (!allowedExt.has(ext)) {
@@ -62,20 +65,20 @@ export default function FillFormPage() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form) return;
+    if (!form || isAdmin) return;
 
     // Validate required
     for (const q of form.questions) {
-      if (q.required && (!answers[q.id] || (!answers[q.id].answer && !answers[q.id].file_path))) {
+      if (q.required && (!answers[q.id] || (!answers[q.id].answer?.trim() && !answers[q.id].values?.length && !answers[q.id].file_path))) {
         toast.error(`"${q.question}" is required.`);
         return;
       }
     }
 
     const payload = {
-      answers: Object.entries(answers).map(([qId, data]: any) => ({
+      answers: Object.entries(answers).filter(([, value]) => !!value).map(([qId, data]: any) => ({
         question_id: Number(qId),
-        answer: data.answer || null,
+        answer: data.values ? JSON.stringify(data.values) : data.answer || null,
         file_path: data.file_path || null
       }))
     };
@@ -90,7 +93,7 @@ export default function FillFormPage() {
   const settings = form.settings || {};
 
   return (
-    <div className="max-w-3xl mx-auto pb-20">
+    <div className="form-space max-w-3xl mx-auto pb-20">
       <button onClick={() => router.back()} className="flex items-center gap-2 text-dark-500 hover:text-dark-900 dark:hover:text-white mb-6 transition-colors font-medium">
         <ArrowLeft className="w-4 h-4" /> Back
       </button>
@@ -101,7 +104,7 @@ export default function FillFormPage() {
         
         {settings.allow_only_logged_in && (
           <div className="mt-6 pt-4 border-t border-dark-100 dark:border-dark-700 text-sm text-dark-500">
-            <span className="font-semibold">{user?.email}</span> (Not you? Switch account)
+            <span className="font-semibold">{user?.email || user?.full_name}</span>
           </div>
         )}
       </div>
@@ -121,7 +124,7 @@ export default function FillFormPage() {
         )}
 
         {form.questions?.map((q: any) => (
-          <div key={q.id} className={`bg-white dark:bg-dark-800 rounded-2xl p-6 border border-dark-200 dark:border-dark-700 shadow-sm ${q.required && !answers[q.id]?.answer ? 'border-l-4 border-l-red-500' : ''}`}>
+          <div key={q.id} className={`bg-white dark:bg-dark-800 rounded-2xl p-6 border border-dark-200 dark:border-dark-700 shadow-sm ${q.required && !answers[q.id]?.answer && !answers[q.id]?.values?.length ? 'border-l-4 border-l-red-500' : ''}`}>
             <label className="block text-base font-semibold text-dark-900 dark:text-white mb-4">
               {q.question} {q.required && <span className="text-red-500 ml-1">*</span>}
             </label>
@@ -176,13 +179,24 @@ export default function FillFormPage() {
                         <span className="text-sm text-dark-550 font-medium">Add file</span>
                       </>
                     )}
-                    <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.xlsx,.csv" onChange={e => handleFileChange(q.id, e.target.files?.[0])} className="absolute inset-0 opacity-0 cursor-pointer" disabled={uploadingFields[q.id]} />
+                    <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.xlsx,.csv" onChange={e => handleFileChange(q.id, e.target.files?.[0])} className="absolute inset-0 opacity-0 cursor-pointer" disabled={isAdmin || uploadingFields[q.id]} />
                   </div>
                 )}
               </div>
             )}
             
-            {/* Adding Checkboxes, Date, Time for completeness if requested */}
+            {q.type === 'Checkboxes' && q.options.map((opt:any) => {
+              const values: string[] = answers[q.id]?.values || [];
+              return <label key={opt.id} className="flex gap-3 items-center py-3 cursor-pointer">
+                <input className="h-5 w-5 accent-blue-700" type="checkbox"
+                  checked={values.includes(opt.option_text)}
+                  onChange={e => {
+                    const next = e.target.checked ? [...values,opt.option_text] : values.filter(v => v !== opt.option_text);
+                    setAnswers({...answers,[q.id]:next.length ? {values:next} : undefined});
+                  }}/>
+                {opt.option_text}
+              </label>;
+            })}
             {['Date', 'Time'].includes(q.type) && (
               <input type={q.type.toLowerCase()} className="input-field w-full sm:w-48"
                 value={answers[q.id]?.answer || ''} onChange={e => setAnswers({...answers, [q.id]: { answer: e.target.value }})} required={q.required} />
@@ -191,10 +205,10 @@ export default function FillFormPage() {
         ))}
 
         <div className="flex justify-between items-center bg-transparent mt-8">
-          <button type="submit" disabled={submitMutation.isPending || Object.values(uploadingFields).some(Boolean)} className="btn-primary px-8 py-3 text-lg font-bold flex items-center gap-2">
+          {isAdmin ? <p className="font-medium">Preview only · Students can submit this form.</p> : <button type="submit" disabled={submitMutation.isPending || Object.values(uploadingFields).some(Boolean)} className="btn-primary px-8 py-3 text-lg font-bold flex items-center gap-2">
             {submitMutation.isPending ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />}
             Submit
-          </button>
+          </button>}
           <button type="button" onClick={() => setAnswers({})} className="text-sm font-semibold text-dark-400 hover:text-dark-600 dark:hover:text-dark-200">
             Clear form
           </button>

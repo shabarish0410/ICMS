@@ -1,5 +1,6 @@
 'use client';
 
+import PortalShell from '@/components/PortalShell';
 import { useState, useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -86,54 +87,9 @@ export default function RegisterPage() {
   };
 
   return (
-    <div className="min-h-screen flex">
-      {/* Left Panel */}
-      <div className="hidden lg:flex lg:w-1/2 relative overflow-hidden bg-gradient-to-br from-primary-600 via-primary-700 to-indigo-900">
-        <div className="absolute inset-0 bg-[url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNjAiIGhlaWdodD0iNjAiIHZpZXdCb3g9IjAgMCA2MCA2MCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48ZyBmaWxsPSJub25lIiBmaWxsLXJ1bGU9ImV2ZW5vZGQiPjxnIGZpbGw9IiNmZmYiIGZpbGwtb3BhY2l0eT0iMC4wNSI+PHBhdGggZD0iTTM2IDE4YzMuMzE0IDAgNiAyLjY4NiA2IDZzLTIuNjg2IDYtNiA2LTYtMi42ODYtNi02IDIuNjg2LTYgNi02eiIvPjwvZz48L2c+PC9zdmc+')] opacity-30" />
-
-        <div className="relative z-10 flex flex-col justify-center px-12 text-white">
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.8 }}
-          >
-            <div className="w-16 h-16 rounded-2xl bg-white/10 backdrop-blur flex items-center justify-center mb-8">
-              <Cpu className="w-8 h-8" />
-            </div>
-            <h1 className="text-4xl font-bold mb-4 leading-tight">
-              Join Spark Innovation Center
-            </h1>
-            <p className="text-lg text-white/70 mb-8 max-w-md">
-              Create a student account to showcase your research, manage team collaborations, and join premium campus tech hackathons.
-            </p>
-            <div className="flex gap-8">
-              <div>
-                <div className="text-3xl font-bold">500+</div>
-                <div className="text-sm text-white/50">Students</div>
-              </div>
-              <div>
-                <div className="text-3xl font-bold">120+</div>
-                <div className="text-sm text-white/50">Projects</div>
-              </div>
-              <div>
-                <div className="text-3xl font-bold">50+</div>
-                <div className="text-sm text-white/50">Events</div>
-              </div>
-            </div>
-          </motion.div>
-        </div>
-      </div>
-
-      {/* Right Panel - Form */}
-      <div className="flex-1 flex items-center justify-center px-6 py-12 bg-white dark:bg-dark-900">
-        <motion.div
-          initial={{ opacity: 0, x: 20 }}
-          animate={{ opacity: 1, x: 0 }}
-          transition={{ duration: 0.5, delay: 0.2 }}
-          className="w-full max-w-md"
-        >
+    <PortalShell section="Student registration" photo="G2.jpg">
           <h2 className="text-2xl font-bold text-dark-900 dark:text-white mb-2">Create your account</h2>
-          <p className="text-dark-500 dark:text-dark-400 mb-8">Register to begin your innovation journey</p>
+          <p className="text-dark-500 dark:text-dark-400 mb-8">Use your student details to register for SPARK.</p>
 
           <form onSubmit={handleSubmit(handleRegister)} className="space-y-5">
             <AnimatePresence mode="wait">
@@ -329,8 +285,6 @@ export default function RegisterPage() {
               Sign in
             </Link>
           </p>
-        </motion.div>
-      </div>
-    </div>
+    </PortalShell>
   );
 }

@@ -43,13 +43,13 @@ export default function LightboxModal({ item, folder, initialIndex = 0, onClose 
         
         {/* Close Button */}
         <button className="lightbox-close" onClick={onClose} aria-label="Close modal">
-          <i className="fa-solid fa-xmark"></i>
+          ×
         </button>
 
         {/* Side-by-Side Left Navigation Arrow */}
         {photosList.length > 1 && (
           <button className="lightbox-nav-btn prev-btn" onClick={handlePrev} aria-label="Previous image">
-            <i className="fa-solid fa-chevron-left"></i>
+            ‹
           </button>
         )}
 
@@ -66,7 +66,7 @@ export default function LightboxModal({ item, folder, initialIndex = 0, onClose 
         {/* Side-by-Side Right Navigation Arrow */}
         {photosList.length > 1 && (
           <button className="lightbox-nav-btn next-btn" onClick={handleNext} aria-label="Next image">
-            <i className="fa-solid fa-chevron-right"></i>
+            ›
           </button>
         )}
 

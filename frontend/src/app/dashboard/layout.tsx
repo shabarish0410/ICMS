@@ -10,9 +10,9 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { motion, AnimatePresence } from 'framer-motion';
 import { dashboardAPI } from '@/services/api';
-import { 
-  LayoutDashboard, UserCheck, FolderKanban, Calendar, Menu, X, 
-  GraduationCap, Users2, ClipboardList, FileText, Megaphone, Video, 
+import {
+  LayoutDashboard, UserCheck, FolderKanban, Calendar, Menu, X,
+  GraduationCap, Users2, ClipboardList, FileText, Megaphone, Video,
   Bell, Settings, LogOut, Cpu, Sparkles, Shield, AlertTriangle, UserCircle
 } from 'lucide-react';
 
@@ -20,8 +20,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const { isAuthenticated, isLoading, user, isAdmin, isStudent, logout } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
-  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
 
   useEffect(() => {
@@ -64,19 +64,19 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   if (isLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-dark-900">
+      <div className="workspace min-h-screen flex items-center justify-center bg-dark-900">
         <div className="flex flex-col items-center gap-6">
-          <motion.div 
+          <motion.div
             animate={{ scale: [1, 1.05, 1], opacity: [0.8, 1, 0.8] }}
             transition={{ duration: 1.5, repeat: Infinity, ease: "easeInOut" }}
             className="w-24 h-24 rounded-2xl overflow-hidden shadow-[0_0_30px_rgba(99,102,241,0.3)] bg-white/5 backdrop-blur-md border border-white/10 flex items-center justify-center relative"
           >
             <div className="absolute inset-0 bg-gradient-to-tr from-brand-blue/20 to-brand-purple/20 animate-pulse" />
-            <Image 
-              src="/logo.jpg" 
-              alt="Loading..." 
-              width={96} 
-              height={96} 
+            <Image
+              src="/logo.jpg"
+              alt="Loading..."
+              width={96}
+              height={96}
               priority
               className="object-contain w-full h-full scale-110 mix-blend-screen"
             />
@@ -111,6 +111,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   // Secondary items shown in the bottom drawer
   const drawerItems = [
     ...(isAdmin ? [{ label: 'Students', href: '/dashboard/students', icon: GraduationCap }] : []),
+    ...(isAdmin ? [{ label: 'Admins', href: '/dashboard/admins', icon: Shield }, { label: 'Approvals', href: '/dashboard/admins/achievements', icon: ClipboardList }] : []),
     { label: 'Teams', href: '/dashboard/teams', icon: Users2 },
     { label: 'Forms', href: '/dashboard/forms', icon: ClipboardList },
     { label: 'Weekly Reports', href: '/dashboard/weekly-reports', icon: FileText },
@@ -121,20 +122,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   ];
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0F172A] text-slate-900 dark:text-slate-100 flex flex-col pb-[72px] lg:pb-0">
+    <div className="workspace min-h-screen bg-[#f5f7fa] dark:bg-[#0b1930] text-slate-900 dark:text-slate-100 flex flex-col pb-[72px] lg:pb-0">
 
       {/* Sidebar */}
-      <Sidebar
-        collapsed={isSidebarCollapsed}
-        onToggleCollapse={() => setIsSidebarCollapsed((collapsed) => !collapsed)}
-      />
+      <Sidebar collapsed={isSidebarCollapsed} onToggleCollapse={() => setIsSidebarCollapsed(value => !value)} />
 
       {/* Main Container */}
-      <div
-        className={`flex-1 flex flex-col transition-[padding-left] duration-300 ease-out ${
-          isSidebarCollapsed ? 'lg:pl-[68px]' : 'lg:pl-[248px]'
-        }`}
-      >
+      <div className={`min-w-0 flex-1 flex flex-col transition-[padding-left] duration-300 ${isSidebarCollapsed ? 'lg:pl-[68px]' : 'lg:pl-[248px]'}`}>
+        <div className="institution"><span>SBIT Innovation Centre</span><span>{isAdmin ? 'Admin portal' : 'Student portal'}</span></div>
         <TopNav onMenuToggle={() => setIsDrawerOpen(true)} />
         <Breadcrumbs />
 
@@ -142,25 +137,23 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.3 }}
-          className={`flex-1 p-6 md:p-8 w-full ${
-            isSidebarCollapsed ? 'max-w-none' : 'max-w-7xl mx-auto'
-          }`}
+          className={`flex-1 p-4 md:p-8 w-full ${isSidebarCollapsed ? 'max-w-none' : 'max-w-7xl mx-auto'}`}
         >
           {children}
         </motion.main>
       </div>
 
       {/* Bottom Navigation for Mobile */}
-      <div className="fixed bottom-0 left-0 right-0 z-40 lg:hidden bg-dark-900/80 backdrop-blur-xl border-t border-white/10 h-16 px-4 flex items-center justify-around shadow-[0_-10px_30px_rgba(0,0,0,0.5)]">
+      <nav aria-label="Main" className="mobile-dock fixed bottom-0 left-0 right-0 z-40 lg:hidden bg-dark-900/80 backdrop-blur-xl border-t border-white/10 h-16 px-4 flex items-center justify-around shadow-[0_-10px_30px_rgba(0,0,0,0.5)]">
         {mobileNavItems.map((item) => {
-          const isActive = pathname === item.href;
+          const isActive = normalizedPath === item.href || (item.href !== "/dashboard" && normalizedPath.startsWith(item.href + "/"));
           const Icon = item.icon;
           return (
-            <Link key={item.href} href={item.href} className="flex flex-col items-center justify-center flex-1 h-full py-2">
-              <div className={`p-1.5 rounded-xl transition-all duration-300 ${isActive ? 'bg-gradient-to-br from-brand-blue to-brand-purple shadow-lg shadow-brand-blue/30 scale-110 text-white' : 'text-dark-400 hover:text-white hover:bg-white/5'}`}>
+            <Link key={item.href} href={item.href} aria-current={isActive ? "page" : undefined} className="flex flex-col items-center justify-center flex-1 h-full py-2">
+              <div className={`p-1.5 rounded-xl transition-all duration-300 ${isActive ? 'bg-gradient-to-br from-blue-200 to-blue-300 px-4 text-blue-950' : 'text-dark-400 hover:text-white hover:bg-white/5'}`}>
                 <Icon className="w-[22px] h-[22px]" />
               </div>
-              <span className={`text-[10px] font-medium transition-colors mt-1 ${isActive ? 'text-white' : 'text-dark-400'}`}>
+              <span className={`text-[11px] font-medium transition-colors mt-1 ${isActive ? 'text-white' : 'text-dark-400'}`}>
                 {item.label}
               </span>
             </Link>
@@ -175,9 +168,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           <div className="p-1.5 rounded-xl transition-all duration-300 hover:bg-white/5">
             <Menu className="w-[22px] h-[22px]" />
           </div>
-          <span className="text-[10px] font-medium mt-1">More</span>
+          <span className="text-[11px] font-medium mt-1">More</span>
         </button>
-      </div>
+      </nav>
 
       {/* Mobile Bottom Drawer Sheet */}
       <AnimatePresence>
@@ -198,7 +191,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               animate={{ y: 0 }}
               exit={{ y: '100%' }}
               transition={{ type: 'spring', damping: 25, stiffness: 220 }}
-              className="fixed bottom-0 left-0 right-0 z-50 max-h-[90vh] overflow-y-auto bg-dark-900/95 backdrop-blur-xl rounded-t-3xl border-t border-white/10 shadow-[0_-20px_50px_rgba(0,0,0,0.5)] p-6 lg:hidden flex flex-col"
+              className="fixed bottom-0 left-0 right-0 z-50 max-h-[90vh] overflow-y-auto bg-[#062e62] pb-[calc(24px+env(safe-area-inset-bottom))] rounded-t-3xl border-t border-white/10 shadow-[0_-20px_50px_rgba(0,0,0,0.5)] p-6 lg:hidden flex flex-col"
             >
               {/* Drawer Handle */}
               <div className="w-12 h-1.5 bg-white/20 rounded-full mx-auto mb-6" />
@@ -206,12 +199,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               {/* Title / Close Button */}
               <div className="flex items-center justify-between mb-8">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-brand-blue to-brand-purple flex items-center justify-center shadow-lg shadow-brand-blue/20">
+                  <div className="w-10 h-10 rounded-xl bg-primary-600 flex items-center justify-center shadow-lg shadow-brand-blue/20">
                     <Sparkles className="w-5 h-5 text-white" />
                   </div>
                   <div>
                     <h2 className="text-lg font-heading font-bold text-white tracking-tight">Spark</h2>
-                    <p className="text-[11px] text-brand-cyan font-medium uppercase tracking-wider">Quick Navigator</p>
+                    <p className="text-[11px] text-blue-100 font-medium uppercase tracking-wider">All sections</p>
                   </div>
                 </div>
                 <button
@@ -230,20 +223,20 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="text-base font-semibold text-white truncate">{user.full_name}</p>
-                    <p className="text-sm text-dark-400 truncate mt-0.5">{user.ic_number} �?� <span className="text-brand-cyan">{user.role?.name}</span></p>
+                    <p className="text-sm text-dark-400 truncate mt-0.5">{user.ic_number} • <span className="text-blue-100">{user.role?.name}</span></p>
                   </div>
                 </div>
               )}
 
               {/* Navigation Grid (Touch-Friendly Layout) */}
-              <div className="grid grid-cols-2 gap-3 mb-8">
+              <div className="grid grid-cols-1 min-[370px]:grid-cols-2 gap-2 mb-8">
                 {drawerItems.map((item) => {
-                  const isActive = pathname === item.href || (item.href !== '/dashboard' && pathname.startsWith(item.href));
+                  const isActive = normalizedPath === item.href || (item.href !== "/dashboard" && normalizedPath.startsWith(item.href + "/")) || (item.href !== '/dashboard' && pathname.startsWith(item.href));
                   const Icon = item.icon;
                   return (
-                    <Link key={item.href} href={item.href} className={`flex items-center gap-3 p-4 rounded-2xl border transition-all duration-300 ${isActive ? 'bg-gradient-to-br from-brand-blue/20 to-brand-purple/20 border-brand-blue/50 text-white shadow-lg shadow-brand-blue/10' : 'bg-white/5 border-white/5 text-dark-300 hover:text-white hover:bg-white/10 hover:border-white/10'}`}>
-                      <Icon className={`w-5 h-5 flex-shrink-0 ${isActive ? 'text-brand-cyan' : 'text-dark-400'}`} />
-                      <span className="text-sm font-medium truncate">{item.label}</span>
+                    <Link key={item.href} href={item.href} className={`flex items-center gap-3 p-4 rounded-2xl border transition-all duration-300 ${isActive ? 'bg-primary-600 border-brand-blue/50 text-white shadow-lg shadow-brand-blue/10' : 'bg-white/5 border-white/5 text-dark-300 hover:text-white hover:bg-white/10 hover:border-white/10'}`}>
+                      <Icon className={`w-5 h-5 flex-shrink-0 ${isActive ? 'text-blue-100' : 'text-dark-400'}`} />
+                      <span className="text-sm font-medium break-words">{item.label}</span>
                     </Link>
                   );
                 })}
@@ -264,4 +257,3 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     </div>
   );
 }
-

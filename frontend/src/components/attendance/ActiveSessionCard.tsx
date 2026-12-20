@@ -14,17 +14,17 @@ export default function ActiveSessionCard({ session, records, onCloseSession, cl
   if (!session) return null;
 
   return (
-    <div className="bg-white p-6 rounded-lg shadow-md border space-y-6">
+    <div className="bg-white dark:bg-dark-800 text-slate-900 dark:text-white p-4 sm:p-6 rounded-2xl shadow-md border space-y-6">
       <div className="flex justify-between items-start">
         <div>
           <h2 className="text-2xl font-bold">{session.subject_name}</h2>
-          {session.section && <p className="text-gray-600">Section: {session.section}</p>}
+          {session.section && <p className="text-gray-600 dark:text-dark-300">Section: {session.section}</p>}
         </div>
         <div className="text-right">
           <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
             Active Session
           </span>
-          <p className="text-sm text-gray-500 mt-1">
+          <p className="text-sm text-slate-600 dark:text-dark-300 mt-1">
             Expires: {new Date(session.expires_at).toLocaleTimeString()}
           </p>
         </div>

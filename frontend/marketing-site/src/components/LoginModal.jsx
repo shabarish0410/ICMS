@@ -1,3 +1,4 @@
+import Brand from './Brand'
 import React, { useState } from 'react';
 
 export default function LoginModal({ isOpen, onClose }) {
@@ -49,7 +50,7 @@ export default function LoginModal({ isOpen, onClose }) {
 
         {/* Header */}
         <div className="modal-header">
-          <img src="/Logo.jpeg" alt="SPARK Logo" className="modal-logo" />
+          <Brand className="modal-logo" />
           <h3 className="modal-title">SPARK Portal Login</h3>
           <p className="modal-subtitle">Swarna Bharati Institute of Science and Technology</p>
         </div>

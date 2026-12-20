@@ -78,7 +78,7 @@ export default function MeetingRoomPage() {
         initSignaling(stream);
       } catch (err) {
         console.error('Failed to get media devices:', err);
-        toast.error('Failed to access microphone or camera. Joining audio-only/preview mode.');
+        toast.error('Camera or microphone unavailable. Preview mode is on.', { id: 'media-preview' });
         
         // Still init signaling with no local tracks
         initSignaling(null);
@@ -401,9 +401,9 @@ export default function MeetingRoomPage() {
   const m = meetingData?.data;
 
   return (
-    <div className="flex flex-col h-[calc(100vh-140px)] space-y-4">
+    <div className="flex flex-col md:h-[calc(100dvh-140px)] space-y-4">
       {/* Top Details Bar */}
-      <div className="bg-white dark:bg-dark-800 rounded-2xl p-4 border border-dark-200 dark:border-dark-700 flex items-center justify-between shadow-sm">
+      <div className="bg-white dark:bg-dark-800 rounded-2xl p-4 border border-dark-200 dark:border-dark-700 flex flex-wrap gap-3 items-center justify-between shadow-sm">
         <div className="flex items-center gap-3">
           <button onClick={handleLeaveMeeting} className="p-2 rounded-lg bg-dark-50 dark:bg-dark-750 hover:bg-dark-100 text-dark-500">
             <ArrowLeft className="w-4 h-4" />
@@ -421,14 +421,16 @@ export default function MeetingRoomPage() {
 
         <div className="flex items-center gap-2">
           <button 
+            aria-label="Toggle participants" aria-pressed={showRoster}
             onClick={() => setShowRoster(!showRoster)} 
-            className={`p-2 rounded-lg border text-dark-550 transition-colors ${showRoster ? 'bg-primary-50 border-primary-200 text-primary-600' : 'bg-white border-dark-200 hover:bg-dark-50'}`}
+            className={`p-2 rounded-lg border text-dark-600 dark:text-dark-200 transition-colors ${showRoster ? 'bg-primary-50 border-primary-200 text-primary-600 dark:bg-primary-800 dark:border-primary-500' : 'bg-white border-dark-200 hover:bg-dark-50 dark:bg-dark-900 dark:border-dark-600 dark:hover:bg-dark-700'}`}
           >
             <Users className="w-4 h-4" />
           </button>
           <button 
+            aria-label="Toggle chat" aria-pressed={showChat}
             onClick={() => setShowChat(!showChat)} 
-            className={`p-2 rounded-lg border text-dark-550 transition-colors ${showChat ? 'bg-primary-50 border-primary-200 text-primary-600' : 'bg-white border-dark-200 hover:bg-dark-50'}`}
+            className={`p-2 rounded-lg border text-dark-600 dark:text-dark-200 transition-colors ${showChat ? 'bg-primary-50 border-primary-200 text-primary-600 dark:bg-primary-800 dark:border-primary-500' : 'bg-white border-dark-200 hover:bg-dark-50 dark:bg-dark-900 dark:border-dark-600 dark:hover:bg-dark-700'}`}
           >
             <MessageSquare className="w-4 h-4" />
           </button>
@@ -436,9 +438,9 @@ export default function MeetingRoomPage() {
       </div>
 
       {/* Main Split Layout */}
-      <div className="flex-1 flex gap-4 min-h-0">
+      <div className="flex-1 flex flex-col md:flex-row gap-4 min-h-0">
         {/* Left Side: Video Streams Grid */}
-        <div className="flex-1 bg-dark-900 dark:bg-dark-950 rounded-3xl p-5 border border-dark-800 flex flex-col justify-between relative shadow-inner overflow-y-auto">
+        <div className="flex-1 bg-dark-900 dark:bg-dark-950 rounded-3xl p-2 sm:p-5 border border-dark-800 flex flex-col justify-between relative shadow-inner overflow-y-auto">
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 flex-1 items-center justify-center">
             {/* Local Stream Video */}
             <div className="relative aspect-video bg-dark-850 rounded-2xl border border-dark-750 overflow-hidden shadow-md group">
@@ -514,7 +516,7 @@ export default function MeetingRoomPage() {
 
         {/* Right Side: Participant Roster & Live Chat */}
         {(showRoster || showChat) && (
-          <div className="w-80 flex flex-col gap-4 flex-shrink-0 min-h-0">
+          <div className="w-full md:w-80 h-[480px] md:h-auto flex flex-col gap-4 flex-shrink-0 min-h-0">
             {/* Participant Roster */}
             {showRoster && (
               <div className="bg-white dark:bg-dark-800 rounded-2xl p-4 border border-dark-200 dark:border-dark-700 flex flex-col h-1/3 min-h-[150px]">

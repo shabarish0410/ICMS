@@ -1,8 +1,8 @@
 'use client';
 
-import { useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useRouter } from 'next/navigation';
+import { Suspense, useState } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
   Plus, Save, ArrowLeft, Trash2, GripVertical, Settings, 
@@ -21,12 +21,37 @@ const QUESTION_TYPES = [
 ];
 
 export default function FormBuilder() {
+  return <Suspense fallback={<p>Loading editor…</p>}><LoadForm /></Suspense>;
+}
+
+function LoadForm() {
+  const id = Number(useSearchParams().get('edit'));
+  const query = useQuery({
+    queryKey: ['forms', 'edit', id],
+    queryFn: async () => (await formsAPI.get(id)).data,
+    enabled: !!id
+  });
+  if (id && query.isLoading) return <p>Loading form…</p>;
+  if (id && (!query.data || query.data.response_count)) return <p>This form is unavailable for editing.</p>;
+  return <Editor key={id} initial={id ? query.data : null}/>;
+}
+
+function localTime(value: string) {
+  if (!value) return '';
+  const date = new Date(value);
+  return new Date(date.getTime() - date.getTimezoneOffset()*60000).toISOString().slice(0,16);
+}
+
+function Editor({initial}: {initial:any}) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState('questions'); // 'questions', 'settings'
   
-  const [form, setForm] = useState<any>({
-    title: 'Untitled Form',
+  const [form, setForm] = useState<any>(initial ? {
+    ...initial, description: initial.description || '', settings: initial.settings || {},
+    publish_date: localTime(initial.publish_date), close_date: localTime(initial.close_date)
+  } : {
+    title: '',
     description: '',
     category: 'Survey',
     status: 'Published',
@@ -39,15 +64,15 @@ export default function FormBuilder() {
       auto_collect_name: true,
     },
     questions: [
-      { id: Date.now(), question: 'Untitled Question', type: 'Multiple Choice', required: false, options: [{ id: Date.now()+1, option_text: 'Option 1' }] }
+      { id: Date.now(), question: '', type: 'Short Answer', required: false, options: [] }
     ]
   });
 
   const createMutation = useMutation({
-    mutationFn: (data: any) => formsAPI.create(data),
+    mutationFn: (data: any) => initial ? formsAPI.update(initial.id, data) : formsAPI.create(data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['forms'] });
-      toast.success('Form published successfully!');
+      toast.success('Form saved', {id:'save-form'});
       router.push('/dashboard/forms');
     },
     onError: (err: any) => {
@@ -69,8 +94,8 @@ export default function FormBuilder() {
   };
 
   const updateQuestion = (idx: number, key: string, value: any) => {
-    const q = [...form.questions];
-    q[idx][key] = value;
+    const q = structuredClone(form.questions);
+    q[idx] = {...q[idx], [key]:value};
     if (['Multiple Choice', 'Checkboxes', 'Dropdown'].includes(value) && q[idx].options.length === 0) {
       q[idx].options = [{ id: Date.now(), option_text: 'Option 1' }];
     }
@@ -78,25 +103,25 @@ export default function FormBuilder() {
   };
 
   const removeQuestion = (idx: number) => {
-    const q = [...form.questions];
+    const q = structuredClone(form.questions);
     q.splice(idx, 1);
     setForm({ ...form, questions: q });
   };
 
   const addOption = (qIdx: number) => {
-    const q = [...form.questions];
+    const q = structuredClone(form.questions);
     q[qIdx].options.push({ id: Date.now(), option_text: `Option ${q[qIdx].options.length + 1}` });
     setForm({ ...form, questions: q });
   };
 
   const updateOption = (qIdx: number, oIdx: number, text: string) => {
-    const q = [...form.questions];
+    const q = structuredClone(form.questions);
     q[qIdx].options[oIdx].option_text = text;
     setForm({ ...form, questions: q });
   };
 
   const removeOption = (qIdx: number, oIdx: number) => {
-    const q = [...form.questions];
+    const q = structuredClone(form.questions);
     q[qIdx].options.splice(oIdx, 1);
     setForm({ ...form, questions: q });
   };
@@ -105,19 +130,29 @@ export default function FormBuilder() {
     if (!form.title) return toast.error('Form title is required');
     if (form.questions.length === 0) return toast.error('Add at least one question');
     
-    // Clean up IDs before sending
+    if (form.title.trim().length < 2) return toast.error('Use at least two characters for the title.');
+    if (form.publish_date && form.close_date && form.close_date <= form.publish_date)
+      return toast.error('Closing time must follow opening time.');
+    const choices = ['Checkboxes', 'Multiple Choice', 'Dropdown'];
+    for (const q of form.questions) {
+      if (!q.question.trim()) return toast.error('Enter a prompt for every question.');
+      if (!choices.includes(q.type)) continue;
+      const values = q.options.map((o:any) => o.option_text.trim());
+      if (!values.length || values.includes('') || new Set(values).size !== values.length)
+        return toast.error('Enter distinct, non-empty choices.');
+    }
     const payload = {
       ...form,
       publish_date: form.publish_date ? new Date(form.publish_date).toISOString() : null,
       close_date: form.close_date ? new Date(form.close_date).toISOString() : null,
       questions: form.questions.map((q: any, i: number) => ({
-        question: q.question || 'Untitled',
+        question: q.question.trim(),
         type: q.type,
         required: q.required,
         order_no: i,
         validation: {}, logic: {},
-        options: q.options.map((o: any, oi: number) => ({
-          option_text: o.option_text || 'Empty Option',
+        options: (choices.includes(q.type) ? q.options : []).map((o: any, oi: number) => ({
+          option_text: o.option_text.trim(),
           order_no: oi
         }))
       }))
@@ -127,25 +162,19 @@ export default function FormBuilder() {
   };
 
   return (
-    <div className="max-w-4xl mx-auto pb-20">
+    <div className="form-space max-w-4xl mx-auto pb-20">
       {/* Header */}
-      <div className="flex items-center justify-between mb-6 sticky top-0 bg-dark-50 dark:bg-dark-900 z-10 py-4 border-b border-dark-200 dark:border-dark-800">
+      <div className="flex items-center justify-between gap-2 mb-6 sticky top-16 bg-dark-50 dark:bg-dark-900 z-10 py-4 border-b border-dark-200 dark:border-dark-800">
         <div className="flex items-center gap-4">
           <button onClick={() => router.push('/dashboard/forms')} className="p-2 rounded-xl hover:bg-dark-200 dark:hover:bg-dark-800">
             <ArrowLeft className="w-5 h-5 text-dark-500" />
           </button>
-          <input 
-            type="text" 
-            value={form.title} 
-            onChange={(e) => setForm({...form, title: e.target.value})}
-            className="text-2xl font-bold bg-transparent border-none focus:ring-0 text-dark-900 dark:text-white placeholder-dark-300 w-[300px]"
-            placeholder="Untitled Form"
-          />
+          <h1 className="text-lg font-bold">{initial ? 'Edit form' : 'New form'}</h1>
         </div>
         <div className="flex gap-3">
           <button onClick={handleSave} disabled={createMutation.isPending} className="btn-primary flex items-center gap-2">
             {createMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-            Publish Form
+            {form.status === 'Draft' ? 'Save draft' : form.status === 'Closed' ? 'Save changes' : 'Publish form'}
           </button>
         </div>
       </div>
@@ -226,7 +255,7 @@ export default function FormBuilder() {
                             className="flex-1 bg-transparent border-b border-transparent hover:border-dark-200 focus:border-primary-500 text-dark-700 dark:text-dark-200 focus:ring-0 px-0 py-1"
                           />
                           {q.options.length > 1 && (
-                            <button onClick={() => removeOption(i, oi)} className="text-dark-400 hover:text-red-500 p-1"><X className="w-4 h-4" /></button>
+                            <button aria-label="Remove option" onClick={() => removeOption(i, oi)} className="text-dark-400 hover:text-red-500 p-1"><X className="w-4 h-4" /></button>
                           )}
                         </div>
                       ))}
@@ -239,7 +268,7 @@ export default function FormBuilder() {
                 </div>
 
                 <div className="flex items-center justify-end gap-4 mt-6 pt-4 border-t border-dark-100 dark:border-dark-750">
-                  <button onClick={() => removeQuestion(i)} className="p-2 text-dark-400 hover:text-red-500 rounded-lg hover:bg-dark-50 dark:hover:bg-dark-700">
+                  <button aria-label="Remove question" onClick={() => removeQuestion(i)} className="p-2 text-dark-400 hover:text-red-500 rounded-lg hover:bg-dark-50 dark:hover:bg-dark-700">
                     <Trash2 className="w-5 h-5" />
                   </button>
                   <div className="w-px h-6 bg-dark-200 dark:bg-dark-700"></div>
@@ -290,6 +319,7 @@ export default function FormBuilder() {
                 onChange={(e) => setForm({...form, status: e.target.value})}
                 className="input-field"
               >
+                <option value="Closed">Closed</option>
                 <option value="Draft">Draft</option>
                 <option value="Published">Published</option>
               </select>
@@ -305,12 +335,12 @@ export default function FormBuilder() {
           </div>
 
           <div className="pt-6 space-y-4">
-            <h4 className="font-semibold text-dark-800 dark:text-dark-200">Responses & Security</h4>
+            <h4 className="font-semibold text-dark-800 dark:text-dark-200">Response settings</h4><p className="text-sm">Students must sign in. Responses include their name and IC number.</p>
             {[
-              { id: 'allow_only_logged_in', label: 'Allow only logged-in students' },
+
               { id: 'one_response_per_student', label: 'Limit to 1 response per student' },
-              { id: 'auto_collect_ic', label: 'Collect IC Number automatically' },
-              { id: 'auto_collect_name', label: 'Collect Name automatically' },
+              { id: 'auto_collect_ic', label: 'Display student IC number' },
+              { id: 'auto_collect_name', label: 'Display student name' },
             ].map((setting) => (
               <label key={setting.id} className="flex items-center gap-3 cursor-pointer">
                 <input 

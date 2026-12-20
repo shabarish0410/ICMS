@@ -53,11 +53,11 @@ export default function Breadcrumbs() {
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.25 }}
       aria-label="Breadcrumb"
-      className="flex items-center gap-1.5 px-6 md:px-8 py-2.5 text-xs text-dark-400 dark:text-dark-500 border-b border-dark-100/60 dark:border-white/5 bg-white/60 dark:bg-transparent backdrop-blur-sm"
+      className="flex items-center gap-1.5 px-6 md:px-8 py-2.5 text-xs text-dark-400 dark:text-dark-300 border-b border-dark-100/60 dark:border-white/5 bg-white/60 dark:bg-transparent backdrop-blur-sm"
     >
       <Link
         href="/dashboard"
-        className="flex items-center gap-1 text-dark-400 dark:text-dark-500 hover:text-brand-indigo dark:hover:text-brand-cyan transition-colors font-medium"
+        className="flex items-center gap-1 text-dark-400 dark:text-dark-300 hover:text-brand-indigo dark:hover:text-blue-200 transition-colors font-medium"
       >
         <Home className="w-3 h-3" />
         <span className="hidden sm:inline">Home</span>
@@ -65,7 +65,7 @@ export default function Breadcrumbs() {
 
       {crumbs.map((crumb, i) => (
         <span key={crumb.href} className="flex items-center gap-1.5">
-          <ChevronRight className="w-3 h-3 text-dark-300 dark:text-dark-600 flex-shrink-0" />
+          <ChevronRight className="w-3 h-3 text-dark-300 dark:text-dark-400 flex-shrink-0" />
           {crumb.isLast ? (
             <span className="font-semibold text-dark-700 dark:text-dark-300">
               {crumb.label}
@@ -73,7 +73,7 @@ export default function Breadcrumbs() {
           ) : (
             <Link
               href={crumb.href}
-              className="font-medium text-dark-400 dark:text-dark-500 hover:text-brand-indigo dark:hover:text-brand-cyan transition-colors"
+              className="font-medium text-dark-400 dark:text-dark-300 hover:text-brand-indigo dark:hover:text-blue-200 transition-colors"
             >
               {crumb.label}
             </Link>

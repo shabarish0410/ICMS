@@ -1,7 +1,8 @@
 'use client';
 
+import { SparkLogo } from '@/components/PortalShell';
 import { useState, useEffect, useRef } from 'react';
-import { useTheme } from 'next-themes';
+import ThemeSwitch from '@/components/ThemeSwitch';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '@/context/AuthContext';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -10,8 +11,6 @@ import Link from 'next/link';
 import {
   Search,
   Bell,
-  Sun,
-  Moon,
   ChevronDown,
   Settings,
   LogOut,
@@ -23,11 +22,9 @@ import {
 
 // ─── TopNav ───────────────────────────────────────────────────────────────────
 export default function TopNav({ onMenuToggle }: { onMenuToggle?: () => void }) {
-  const { theme, setTheme } = useTheme();
   const { user, logout } = useAuth();
   const queryClient = useQueryClient();
 
-  const [mounted, setMounted] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -39,7 +36,6 @@ export default function TopNav({ onMenuToggle }: { onMenuToggle?: () => void }) 
 
   // Hydration guard
   useEffect(() => {
-    setMounted(true);
     const timer = setInterval(() => setCurrentTime(new Date()), 1000);
     return () => clearInterval(timer);
   }, []);
@@ -129,22 +125,23 @@ export default function TopNav({ onMenuToggle }: { onMenuToggle?: () => void }) 
   });
 
   return (
-    <header className="sticky top-0 z-30 h-16 flex items-center justify-between gap-4 px-6 bg-white border-b border-slate-200 dark:bg-[#0F172A] dark:border-slate-800">
+    <header className="sticky top-0 z-30 h-16 flex items-center justify-between gap-4 px-6 bg-white border-b border-slate-200 dark:bg-[#0b1930] dark:border-slate-800">
 
       {/* ── Left ── */}
       <div className="flex items-center gap-4 flex-1 min-w-0">
         {/* Mobile menu */}
         <button
-          onClick={onMenuToggle}
+          aria-label="Open navigation" onClick={onMenuToggle}
           className="lg:hidden p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:hover:bg-white/5 dark:hover:text-white transition-colors"
         >
           <Menu className="w-5 h-5" />
         </button>
 
-        {/* Search */}
+        <div className="sm:hidden"><SparkLogo /></div>
+          {/* Search */}
         <div className="relative hidden sm:block w-full max-w-xs group">
           <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
-            <Search className="w-4 h-4 text-slate-400 group-focus-within:text-[#2563EB] transition-colors" />
+            <Search className="w-4 h-4 text-slate-400 group-focus-within:text-[#064b91] transition-colors" />
           </div>
           <input
             ref={searchRef}
@@ -152,7 +149,7 @@ export default function TopNav({ onMenuToggle }: { onMenuToggle?: () => void }) 
             placeholder="Search..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-9 pr-10 py-2 text-sm bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] transition-all duration-200"
+            className="w-full pl-9 pr-10 py-2 text-sm bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#064b91]/20 focus:border-[#064b91] transition-all duration-200"
           />
           {searchQuery ? (
             <button
@@ -181,16 +178,7 @@ export default function TopNav({ onMenuToggle }: { onMenuToggle?: () => void }) 
           <span>{timeStr}</span>
         </div>
 
-        {/* Theme toggle */}
-        {mounted && (
-          <button
-            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-            className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-white/5 transition-all duration-200"
-            title={theme === 'dark' ? 'Light mode' : 'Dark mode'}
-          >
-            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
-        )}
+        <ThemeSwitch />
 
         {/* Notifications */}
         <div ref={notifRef} className="relative">
@@ -202,7 +190,7 @@ export default function TopNav({ onMenuToggle }: { onMenuToggle?: () => void }) 
             {unreadCount > 0 && (
               <>
                 <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-red-500 animate-ping opacity-75" />
-                <span className="absolute top-1 right-1 w-2 h-2 bg-red-500 rounded-full border border-white dark:border-[#0F172A]" />
+                <span className="absolute top-1 right-1 w-2 h-2 bg-red-500 rounded-full border border-white dark:border-[#0b1930]" />
               </>
             )}
           </button>
@@ -214,7 +202,7 @@ export default function TopNav({ onMenuToggle }: { onMenuToggle?: () => void }) 
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: 8, scale: 0.97 }}
                 transition={{ duration: 0.18, ease: 'easeOut' }}
-                className="absolute right-0 mt-2 w-80 bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 overflow-hidden z-50"
+                className="absolute -right-12 sm:right-0 mt-2 w-80 max-w-[calc(100vw-32px)] bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 overflow-hidden z-50"
               >
                 {/* Header */}
                 <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 dark:border-slate-800">
@@ -231,7 +219,7 @@ export default function TopNav({ onMenuToggle }: { onMenuToggle?: () => void }) 
                   {unreadCount > 0 && (
                     <button
                       onClick={() => markAllMutation.mutate()}
-                      className="flex items-center gap-1 text-[11px] font-semibold text-[#2563EB] hover:opacity-70 transition-opacity"
+                      className="flex items-center gap-1 text-[11px] font-semibold text-[#064b91] hover:opacity-70 transition-opacity"
                     >
                       <CheckCheck className="w-3 h-3" />
                       Mark all read
@@ -260,7 +248,7 @@ export default function TopNav({ onMenuToggle }: { onMenuToggle?: () => void }) 
                           <div className="mt-1.5 flex-shrink-0">
                             <div
                               className={`w-1.5 h-1.5 rounded-full ${
-                                !n.is_read ? 'bg-[#2563EB]' : 'bg-slate-300 dark:bg-slate-600'
+                                !n.is_read ? 'bg-[#064b91]' : 'bg-slate-300 dark:bg-slate-600'
                               }`}
                             />
                           </div>
@@ -291,7 +279,7 @@ export default function TopNav({ onMenuToggle }: { onMenuToggle?: () => void }) 
                           {!n.is_read && (
                             <button
                               onClick={() => markReadMutation.mutate(n.id)}
-                              className="opacity-0 group-hover:opacity-100 p-1 rounded-lg hover:bg-blue-100 dark:hover:bg-blue-900/30 text-[#2563EB] transition-all flex-shrink-0 mt-0.5"
+                              className="opacity-0 group-hover:opacity-100 p-1 rounded-lg hover:bg-blue-100 dark:hover:bg-blue-900/30 text-[#064b91] transition-all flex-shrink-0 mt-0.5"
                               title="Mark read"
                             >
                               <Check className="w-3 h-3" />
@@ -307,7 +295,7 @@ export default function TopNav({ onMenuToggle }: { onMenuToggle?: () => void }) 
                 <Link
                   href="/dashboard/notifications"
                   onClick={() => setShowNotifications(false)}
-                  className="block text-center text-xs font-semibold text-[#2563EB] py-3 border-t border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
+                  className="block text-center text-xs font-semibold text-[#064b91] py-3 border-t border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
                 >
                   View all notifications
                 </Link>
@@ -323,7 +311,7 @@ export default function TopNav({ onMenuToggle }: { onMenuToggle?: () => void }) 
             className="flex items-center gap-2 pl-1.5 pr-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-white/5 hover:bg-slate-50 dark:hover:bg-white/10 transition-all duration-200"
           >
             {/* Avatar */}
-            <div className="w-7 h-7 rounded-full bg-[#2563EB] flex items-center justify-center text-white text-xs font-bold overflow-hidden flex-shrink-0">
+            <div className="w-7 h-7 rounded-full bg-[#064b91] flex items-center justify-center text-white text-xs font-bold overflow-hidden flex-shrink-0">
               {initials}
             </div>
             <span className="hidden md:block text-sm font-semibold text-slate-700 dark:text-slate-200">

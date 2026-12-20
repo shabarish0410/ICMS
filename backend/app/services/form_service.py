@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 import logging
+import json
 from typing import Any, Dict
 
 from app.core.exceptions import (
@@ -59,6 +60,20 @@ def list_forms(page: int, size: int, current_user: dict) -> Dict[str, Any]:
 
     start = (page - 1) * size
     forms = forms[start : start + size]
+
+    for form in forms:
+        form["question_count"] = len(form.pop("form_questions", []) or [])
+    if not is_admin and forms:
+        student = current_user.get("student") or {}
+        if isinstance(student, list):
+            student = student[0]
+        if student.get("id"):
+            submitted = supabase.table("form_responses").select("form_id").eq(
+                "student_id", student["id"]
+            ).in_("form_id", [row["id"] for row in forms]).execute()
+            done = {row["form_id"] for row in submitted.data}
+            for row in forms:
+                row["submitted"] = row["id"] in done
 
     if is_admin:
         for f in forms:
@@ -167,6 +182,10 @@ def update_form(form_id: int, req: FormUpdate, current_user: dict) -> Dict[str, 
     if not existing.data:
         raise NotFoundError("Form not found")
 
+    if req.questions is not None:
+        recorded = supabase.table("form_responses").select("id").eq("form_id", form_id).limit(1).execute()
+        if recorded.data:
+            raise ValidationError("Questions cannot change after responses have been received.")
     data = req.model_dump(exclude_unset=True)
     update_payload = {}
     for key in ["title", "description", "category", "status", "settings"]:
@@ -230,7 +249,7 @@ def submit_form(form_id: int, req: FormResponseCreate, current_user: dict) -> Di
     supabase = get_supabase()
     form_res = (
         supabase.table("forms")
-        .select("settings, status, publish_date, close_date, questions:form_questions(id, required)")
+        .select("settings, status, publish_date, close_date, questions:form_questions(id, required, type, options:question_options(option_text))")
         .eq("id", form_id)
         .execute()
     )
@@ -258,7 +277,32 @@ def submit_form(form_id: int, req: FormResponseCreate, current_user: dict) -> Di
     for a in req.answers:
         if a.question_id not in valid_q_ids:
             raise ValidationError(f"Question {a.question_id} does not belong to this form")
+        if a.question_id in provided_by_q:
+            raise ValidationError("Submit one answer per question.")
         provided_by_q[a.question_id] = a
+
+    for question in questions:
+        item = provided_by_q.get(question["id"])
+        if not item:
+            continue
+        kind = question["type"]
+        if kind == "File Upload":
+            if question["required"] and not item.file_path:
+                raise ValidationError("Attach a file for each required upload.")
+            continue
+        if item.file_path:
+            raise ValidationError("This question does not accept attachments.")
+        if not item.answer or kind not in ("Checkboxes", "Multiple Choice", "Dropdown"):
+            continue
+        allowed = {o["option_text"] for o in question["options"]}
+        try:
+            values = json.loads(item.answer) if kind == "Checkboxes" else [item.answer]
+        except ValueError:
+            raise ValidationError("Invalid selection.")
+        if (not isinstance(values, list) or not values
+                or any(not isinstance(v, str) or v not in allowed for v in values)
+                or len(set(values)) != len(values)):
+            raise ValidationError("Choose from the available options.")
 
     for rq_id in required_q_ids:
         ans = provided_by_q.get(rq_id)

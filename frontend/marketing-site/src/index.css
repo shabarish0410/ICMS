@@ -53,14 +53,14 @@
 
 :root {
   /* Base palette */
-  --bg-black:    #07090e;
+  --bg-black:    #061f23;
   --bg-surface:  rgba(255, 255, 255, 0.025);
   --bg-card:     rgba(255, 255, 255, 0.04);
 
   /* Accent */
-  --blue:        #024D91;
-  --blue-dim:    rgba(2, 77, 145, 0.18);
-  --orange:      #FF5500;
+  --blue:        #08796F;
+  --blue-dim:    rgba(8, 121, 111, 0.18);
+  --orange:      #ff995a;
   --orange-dim:  rgba(255, 85, 0, 0.14);
 
   /* Text */
@@ -201,7 +201,7 @@ main {
   top: 0; left: 0; width: 100%;
   z-index: 1000;
   /* Always solid — blocks particles behind navbar */
-  background: rgba(7, 9, 14, 0.96);
+  background: rgba(6, 31, 35, 0.96);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   border-bottom: 1px solid var(--border);
@@ -362,7 +362,7 @@ main {
 }
 
 .nav-login-btn:hover {
-  background: #0361b5;
+  background: #075d58;
   transform: translateY(-1px);
   box-shadow: 0 4px 14px rgba(2,77,145,0.4);
 }
@@ -502,7 +502,7 @@ main {
   gap: 0.65rem;
   padding: 0.8rem;
   background: #ffffff;
-  color: #07090e;
+  color: #061f23;
   font-family: var(--font-heading);
   font-size: 0.8rem;
   font-weight: 600;
@@ -636,7 +636,7 @@ main {
   gap: 0.65rem;
   padding: 0.75rem 1.6rem;
   background: #ffffff;
-  color: #07090e;
+  color: #061f23;
   font-family: var(--font-heading);
   font-weight: 500;
   font-size: 0.8rem;
@@ -1161,7 +1161,7 @@ main {
 .modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(7, 9, 14, 0.85);
+  background: rgba(6, 31, 35, 0.85);
   backdrop-filter: blur(18px);
   z-index: 2000;
   display: flex;
@@ -1354,7 +1354,7 @@ main {
   width: 100%;
   padding: 0.8rem;
   background: #ffffff;
-  color: #07090e;
+  color: #061f23;
   font-family: var(--font-heading);
   font-size: 0.8rem;
   font-weight: 600;
@@ -1398,7 +1398,7 @@ main {
 .lightbox-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(7, 9, 14, 0.94);
+  background: rgba(6, 31, 35, 0.94);
   backdrop-filter: blur(20px);
   z-index: 2500;
   display: flex;
@@ -1463,7 +1463,7 @@ main {
   transform: translateY(-50%);
   width: 44px; height: 44px;
   border-radius: 50%;
-  background: rgba(7, 9, 14, 0.7);
+  background: rgba(6, 31, 35, 0.7);
   border: 1px solid var(--border-mid);
   color: #ffffff;
   font-size: 1.1rem;
@@ -1488,7 +1488,7 @@ main {
 .lightbox-counter-badge {
   position: absolute;
   top: 1rem; left: 1rem;
-  background: rgba(7, 9, 14, 0.7);
+  background: rgba(6, 31, 35, 0.7);
   border: 1px solid var(--border-mid);
   color: var(--text-secondary);
   font-family: var(--font-heading);
@@ -2053,4 +2053,14 @@ main {
     right: 0rem !important;
     background: rgba(15, 23, 42, 0.9) !important;
   }
+}.hero-split-section { background: radial-gradient(ellipse at 80% 45%, #0d94883d, transparent 63%); }
+.hero-buttons a { border-radius: 16px; min-height: 48px; }
+.hero-eyebrow { color: #99f6e4; }
+@media (max-width: 640px) {
+  .hero-split-section { min-height: auto; padding-inline: 20px; }
+  .hero-title { font-size: clamp(2.1rem, 10vw, 3.6rem); line-height: 1.06; }
+  .hero-description { font-size: 1rem; line-height: 1.6; }
+  .hero-buttons { display: grid; gap: 12px; width: 100%; }
+  .hero-buttons a { width: 100%; justify-content: center; }
+  .hero-half-right { max-height: 42svh; }
 }

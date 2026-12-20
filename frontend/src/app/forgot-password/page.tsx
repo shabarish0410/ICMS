@@ -1,5 +1,6 @@
 'use client';
 
+import PortalShell from '@/components/PortalShell';
 import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { authAPI } from '@/services/api';
@@ -76,16 +77,8 @@ export default function ForgotPasswordPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-6 py-12 bg-gradient-to-br from-dark-50 to-primary-50 dark:from-dark-900 dark:to-dark-950">
-      <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="w-full max-w-md">
-        <div className="flex items-center gap-3 mb-8">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary-500 to-primary-700 flex items-center justify-center">
-            <Cpu className="w-5 h-5 text-white" />
-          </div>
-          <span className="text-xl font-bold text-dark-900 dark:text-white">Spark</span>
-        </div>
-
-        <div className="bg-white dark:bg-dark-800 rounded-2xl p-8 shadow-xl border border-dark-200 dark:border-dark-700">
+    <PortalShell section="Account recovery" photo="G6.jpeg">
+<div className="setup-fields">
           {step === 'ic' && (
             <form onSubmit={handleRequestOtp}>
               <h2 className="text-xl font-bold text-dark-900 dark:text-white mb-2">Forgot Password</h2>
@@ -202,7 +195,6 @@ export default function ForgotPasswordPage() {
         <p className="text-center text-sm text-dark-500 mt-6">
           <Link href="/login" className="text-primary-600 hover:text-primary-700 font-medium">Back to Login</Link>
         </p>
-      </motion.div>
-    </div>
+    </PortalShell>
   );
 }

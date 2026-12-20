@@ -1,103 +1,39 @@
 import React from 'react';
+import {ArrowUpRight, Cpu, BookOpen, Users, Award} from 'lucide-react';
 
-export default function AboutSection() {
-  const pillars = [
-    {
-      number: '01',
-      title: 'Prototype Development',
-      desc: '100% institutionally funded raw materials & fabrication support for building working prototypes for student and faculty inventors.',
-      accent: 'cyan'
-    },
-    {
-      number: '02',
-      title: 'Innovation Room',
-      desc: 'A dedicated 450 sq.ft collaborative space equipped for rapid prototyping, IoT hardware testing, and experimental development.',
-      accent: 'orange'
-    },
-    {
-      number: '03',
-      title: 'Project & Skill Acceleration',
-      desc: 'Structured programs hosting 40+ workshops/events and mentoring teams to successfully complete 100+ innovative tech projects.',
-      accent: 'blue'
-    }
-  ];
-
-  const metrics = [
-    { value: '50+',         label: 'Prototypes Built' },
-    { value: '100+',        label: 'Projects Completed' },
-    { value: '40+',         label: 'Workshops/Events' },
-    { value: '450 sq.ft',   label: 'Innovation Room' }
-  ];
-
-  const milestones = [
-    { year: '2021',    title: 'Facility Inception',     desc: 'Opened a dedicated 450 sq.ft Innovation Room at SBIT campus.' },
-    { year: '2023',    title: '50+ Prototypes Milestone', desc: 'Crossed 50+ working prototypes built across engineering streams.' },
-    { year: '2025',    title: '100+ Projects Completed', desc: 'Empowered student teams to complete 100+ technical projects and 40+ events.' },
-    { year: 'PRESENT', title: 'Global Tech Ecosystem',  desc: 'Active international research alliances, AI labs & VC connects.' }
-  ];
-
-  return (
-    <section className="about-section" id="about">
-      <div className="container">
-
-        {/* Section header */}
-        <div className="section-header">
-          <div className="section-tag">
-            <span className="dot-pulse" />
-            About SPARK
-          </div>
-          <h2 className="section-title metallic-text">
-            Pioneering the next era of<br />
-            <span className="gradient-spark-text">Deep-Tech & Research</span>
-          </h2>
-          <p className="section-subtitle">
-            Established at Swarna Bharati Institute of Science and Technology (SBIT), SPARK is a premier innovation ecosystem bridging academic research with industry-defining technological breakthroughs.
-          </p>
-        </div>
-
-        {/* Metric row */}
-        <div className="minimal-metrics-grid">
-          {metrics.map((m, idx) => (
-            <div className="metric-box" key={idx}>
-              <h3 className="metric-val">{m.value}</h3>
-              <p className="metric-lbl">{m.label}</p>
-            </div>
-          ))}
-        </div>
-
-        {/* Pillars */}
-        <div className="minimal-pillars-grid">
-          {pillars.map((p, idx) => (
-            <div className={`minimal-pillar-card accent-${p.accent}`} key={idx}>
-              <div className="pillar-top">
-                <span className="pillar-num">{p.number}</span>
-              </div>
-              <h3 className="pillar-heading">{p.title}</h3>
-              <p className="pillar-body">{p.desc}</p>
-            </div>
-          ))}
-        </div>
-
-        {/* Timeline */}
-        <div className="minimal-timeline-wrapper">
-          <div className="timeline-header-meta">
-            <p className="timeline-heading">Growth Progression</p>
-            <h3 className="timeline-subheading">SBIT SPARK Milestone Track</h3>
-          </div>
-
-          <div className="minimal-timeline-grid">
-            {milestones.map((m, idx) => (
-              <div className={`timeline-node ${m.year === 'PRESENT' ? 'is-present' : ''}`} key={idx}>
-                <div className="node-year-badge">{m.year}</div>
-                <div className="node-line"></div>
-                <h4 className="node-title">{m.title}</h4>
-                <p className="node-desc">{m.desc}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-
+const programs=[
+  [Cpu,'Prototype development','Build and test a working model with materials and fabrication support from SBIT.'],
+  [BookOpen,'Innovation Room','Use our 450 sq. ft. workspace for electronics, IoT experiments and design reviews.'],
+  [Users,'Project mentoring','Work with faculty mentors to plan your next experiment and review what you learned.']
+];
+export default function AboutSection(){
+  return <>
+    <section className="about wrap" id="about">
+      <div className="collage">
+        <img src="/Gallery/G2.jpg" alt="Students receiving certificates at SBIT"/>
+        <img src="/Gallery/G4.jpg" alt="Students receiving recognition for their work"/>
+        <div className="seal"><Award size={30} strokeWidth={1.4}/>SBIT · 2021</div>
+      </div>
+      <div>
+        <p className="kicker">About SPARK</p>
+        <h2>Inside the<br/><em>Innovation Room</em></h2>
+        <p>At Swarna Bharati Institute of Science and Technology, students and faculty share a space for building, testing and presenting new ideas.</p>
+        <blockquote>Bring a sketch, a question or an unfinished project. Our mentors can help you decide what to test next.</blockquote>
+        <a className="action outline" href="#gallery">Explore gallery <ArrowUpRight/></a>
       </div>
     </section>
-  );
+    <section id="programs" className="programs"><div className="wrap">
+      <p className="kicker">What we offer</p>
+      <h2>Support for every stage<br/>of your <em>project</em></h2>
+      <div className="cards">{programs.map(([Icon,title,body])=>
+        <article key={title}><Icon size={42} strokeWidth={1.25}/><h3>{title}</h3><p>{body}</p>
+          <a className="action outline" href={'mailto:Head.innovation@sbit.ac.in?subject='+encodeURIComponent(title)}>Enquire <ArrowUpRight/></a>
+        </article>)}</div>
+    </div></section>
+    <section className="history wrap">
+      <div><p className="kicker">Our history</p><h2>SPARK through<br/>the <em>years</em></h2></div>
+      <ol>{[['2021','Innovation Room opens at SBIT'],['2023','Students build more than 50 prototypes'],['2025','Teams complete over 100 projects']].map(([year,text])=>
+        <li key={year}><strong>{year}</strong>{text}</li>)}</ol>
+    </section>
+  </>;
 }

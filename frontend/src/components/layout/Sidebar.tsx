@@ -1,5 +1,6 @@
 'use client';
 
+import { SparkLogo } from '@/components/PortalShell';
 import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
@@ -115,8 +116,8 @@ function NavItem({
           ${collapsed ? 'justify-center' : ''}
           ${
             isActive
-              ? 'bg-[#2563EB] text-white'
-              : 'text-slate-400 hover:bg-[#1E293B] hover:text-slate-100'
+              ? 'bg-[#064b91] text-white'
+              : 'text-slate-400 hover:bg-[#132844] hover:text-slate-100'
           }
         `}
       >
@@ -143,7 +144,6 @@ function NavItem({
   );
 }
 
-// �"?�"?�"? Sidebar �"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?�"?
 export default function Sidebar({
   collapsed,
   onToggleCollapse,
@@ -151,7 +151,7 @@ export default function Sidebar({
   collapsed: boolean;
   onToggleCollapse: () => void;
 }) {
-  const pathname = usePathname();
+  const pathname = usePathname().replace(/\/$/, '');
   const { user, isAdmin, logout } = useAuth();
 
   const groups = isAdmin ? adminGroups : studentGroups;
@@ -176,36 +176,14 @@ export default function Sidebar({
       animate={{ width: collapsed ? 68 : 248 }}
       transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
       className="fixed top-0 left-0 h-screen z-40 hidden lg:flex flex-col overflow-hidden"
-      style={{ backgroundColor: '#0F172A' }}
+      style={{ backgroundColor: '#0b1930' }}
     >
       {/* �"?�"? Logo �"?�"? */}
       <div
         className="h-16 flex items-center gap-3 px-4 flex-shrink-0"
         style={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}
       >
-        {/* Logo mark */}
-        <div className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 shadow-md overflow-hidden bg-white">
-          <Image src="/logo.jpg" alt="Spark Logo" width={32} height={32} className="object-cover w-full h-full" />
-        </div>
-
-        <AnimatePresence>
-          {!collapsed && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.15 }}
-              className="flex flex-col min-w-0"
-            >
-              <span className="text-white text-sm font-bold truncate leading-tight tracking-tight">
-                Spark IC
-              </span>
-              <span className="text-slate-500 text-[10px] font-medium uppercase tracking-widest truncate">
-                Management System
-              </span>
-            </motion.div>
-          )}
-        </AnimatePresence>
+        <SparkLogo />
       </div>
 
       {/* �"?�"? Navigation �"?�"? */}
@@ -252,7 +230,7 @@ export default function Sidebar({
           onClick={onToggleCollapse}
           className={`
             w-full flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium
-            text-slate-500 hover:bg-[#1E293B] hover:text-slate-200
+            text-slate-500 hover:bg-[#132844] hover:text-slate-200
             transition-all duration-200
             ${collapsed ? 'justify-center' : ''}
           `}
@@ -287,7 +265,7 @@ export default function Sidebar({
             style={{ backgroundColor: 'rgba(255,255,255,0.04)' }}
           >
             {/* Avatar */}
-            <div className="w-7 h-7 rounded-full bg-[#2563EB] flex items-center justify-center text-white text-xs font-bold flex-shrink-0 overflow-hidden">
+            <div className="w-7 h-7 rounded-full bg-[#064b91] flex items-center justify-center text-white text-xs font-bold flex-shrink-0 overflow-hidden">
               {initials}
             </div>
 
